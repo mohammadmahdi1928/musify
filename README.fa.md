@@ -113,6 +113,14 @@ flutter build apk --release
 
 ---
 
+## کانال تلگرام، اسپانسر و گزارش باگ
+
+- **کانال رسمی موزیفای:** [@MusifyClient](https://t.me/MusifyClient)
+- **کانال اسپانسر:** [@Themmdmtichannel](https://t.me/Themmdmtichannel)
+- **گزارش باگ در تلگرام:** [@mohammadmahdi1928](https://t.me/mohammadmahdi1928)
+
+---
+
 ## سلب مسئولیت
 
 پروژه Musify یک برنامه مستقل و متن‌باز است و هیچ وابستگی، همکاری یا تاییدیه‌ای از سوی Spotify AB، YouTube، SoundCloud یا سایر پلتفرم‌های پخش موسیقی ندارد. تمامی علائم تجاری متعلق به صاحبان قانونی آن‌هاست.

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../models/stream_source.dart';
@@ -38,6 +39,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     AudioSourceType.radioJavan,
   ];
   bool _loaded = false;
+
+  Future<void> _openExternalLink(String url) async {
+    final uri = Uri.parse(url);
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched) {
+      await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+  }
 
   @override
   void dispose() {
@@ -793,6 +802,88 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               },
                               icon: const Icon(Icons.cleaning_services_outlined),
                               label: Text(l10n.clearStreamCache),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.t('Community & Support', 'انجمن و پشتیبانی'),
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 6),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                backgroundColor: scheme.primaryContainer,
+                                child: Icon(
+                                  Icons.campaign_rounded,
+                                  color: scheme.onPrimaryContainer,
+                                ),
+                              ),
+                              title: Text(
+                                l10n.t(
+                                  'Musify Telegram Channel',
+                                  'کانال تلگرام موزیفای',
+                                ),
+                              ),
+                              subtitle: const Text(
+                                '@MusifyClient',
+                                textDirection: TextDirection.ltr,
+                              ),
+                              trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                              onTap: () => _openExternalLink(
+                                'https://t.me/MusifyClient',
+                              ),
+                            ),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                backgroundColor: scheme.secondaryContainer,
+                                child: Icon(
+                                  Icons.favorite_outline_rounded,
+                                  color: scheme.onSecondaryContainer,
+                                ),
+                              ),
+                              title: Text(
+                                l10n.t('Sponsor Channel', 'کانال اسپانسر'),
+                              ),
+                              subtitle: const Text(
+                                '@Themmdmtichannel',
+                                textDirection: TextDirection.ltr,
+                              ),
+                              trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                              onTap: () => _openExternalLink(
+                                'https://t.me/Themmdmtichannel',
+                              ),
+                            ),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                backgroundColor: scheme.errorContainer,
+                                child: Icon(
+                                  Icons.bug_report_outlined,
+                                  color: scheme.onErrorContainer,
+                                ),
+                              ),
+                              title: Text(
+                                l10n.t('Report a Bug', 'گزارش باگ'),
+                              ),
+                              subtitle: const Text(
+                                '@mohammadmahdi1928',
+                                textDirection: TextDirection.ltr,
+                              ),
+                              trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                              onTap: () => _openExternalLink(
+                                'https://t.me/mohammadmahdi1928',
+                              ),
                             ),
                           ],
                         ),

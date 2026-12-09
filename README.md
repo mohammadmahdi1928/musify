@@ -164,6 +164,14 @@ storeFile=/absolute/path/to/your-release.jks
 
 ---
 
+## Community & Bug Reports
+
+- **Official Telegram Channel:** [@MusifyClient](https://t.me/MusifyClient)
+- **Sponsor Channel:** [@Themmdmtichannel](https://t.me/Themmdmtichannel)
+- **Report a Bug (Telegram):** [@mohammadmahdi1928](https://t.me/mohammadmahdi1928)
+
+---
+
 ## Disclaimer
 
 Musify is an independent, open-source project and is not affiliated with, endorsed by, or sponsored by Spotify AB, YouTube, SoundCloud, or any other streaming platform. All trademarks belong to their respective owners.
