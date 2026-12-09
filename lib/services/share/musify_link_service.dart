@@ -36,7 +36,7 @@ class MusifyLinkService {
   MusifyLinkService._();
 
   static final MusifyLinkService instance = MusifyLinkService._();
-  static const _channel = MethodChannel('com.example.musify/links');
+  static const _channel = MethodChannel('ir.mmdmti.musify/links');
 
   /// Public GitHub Pages landing base URL for clickable App Links.
   /// Override at build time with `--dart-define=MUSIFY_SHARE_BASE_URL=...`.

@@ -1,4 +1,4 @@
-package com.example.musify
+package ir.mmdmti.musify
 
 import android.Manifest
 import android.app.ActivityManager
@@ -15,9 +15,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
-    private val cookieChannel = "com.example.musify/cookies"
-    private val deviceInfoChannel = "com.example.musify/device_info"
-    private val linksChannelName = "com.example.musify/links"
+    private val cookieChannel = "ir.mmdmti.musify/cookies"
+    private val deviceInfoChannel = "ir.mmdmti.musify/device_info"
+    private val linksChannelName = "ir.mmdmti.musify/links"
     private var linksChannel: MethodChannel? = null
     private var pendingInitialLink: String? = null
 

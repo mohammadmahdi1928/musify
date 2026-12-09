@@ -38,7 +38,7 @@ class SpotifyWebLoginScreen extends StatefulWidget {
 }
 
 class _SpotifyWebLoginScreenState extends State<SpotifyWebLoginScreen> {
-  static const _cookieChannel = MethodChannel('com.example.musify/cookies');
+  static const _cookieChannel = MethodChannel('ir.mmdmti.musify/cookies');
   static const _loginUrl =
       'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F';
   static const _signUpUrl =

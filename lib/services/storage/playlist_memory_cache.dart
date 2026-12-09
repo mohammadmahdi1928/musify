@@ -34,7 +34,7 @@ class PlaylistMemoryCache with WidgetsBindingObserver {
   }
 
   static const MethodChannel _deviceChannel =
-      MethodChannel('com.example.musify/device_info');
+      MethodChannel('ir.mmdmti.musify/device_info');
 
   final Duration ttl;
   final Future<Map<String, dynamic>?> Function() _memoryProbe;

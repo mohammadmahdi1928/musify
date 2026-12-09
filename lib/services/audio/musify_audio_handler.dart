@@ -34,7 +34,7 @@ class MusifyAudioHandler extends BaseAudioHandler with SeekHandler {
       _instance = await AudioService.init<MusifyAudioHandler>(
         builder: MusifyAudioHandler._,
         config: const AudioServiceConfig(
-          androidNotificationChannelId: 'com.example.musify.channel.audio',
+          androidNotificationChannelId: 'ir.mmdmti.musify.channel.audio',
           androidNotificationChannelName: 'Musify Playback',
           androidNotificationChannelDescription:
               'Background music playback and media controls',

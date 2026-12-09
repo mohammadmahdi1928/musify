@@ -3,7 +3,7 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.example.musify",
+      "package_name": "ir.mmdmti.musify",
       "sha256_cert_fingerprints": [
         "70:DB:7D:89:F8:F8:5C:4F:BF:B9:66:D2:A5:A7:DA:1F:4C:C1:8F:AB:0C:13:BB:9E:B5:9A:8D:14:8C:E1:8E:98",
         "24:CD:07:2F:FD:4A:6E:6F:F8:F2:14:EE:12:B3:B5:BA:BE:F0:C3:73:9C:BD:72:A9:88:4B:95:23:BB:93:B8:E8"

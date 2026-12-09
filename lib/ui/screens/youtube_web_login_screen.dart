@@ -19,7 +19,7 @@ class YouTubeWebLoginScreen extends StatefulWidget {
 }
 
 class _YouTubeWebLoginScreenState extends State<YouTubeWebLoginScreen> {
-  static const _cookieChannel = MethodChannel('com.example.musify/cookies');
+  static const _cookieChannel = MethodChannel('ir.mmdmti.musify/cookies');
   static const _loginUrl =
       'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F';
   // Clean Chrome Mobile UA without `; wv` so Google Sign-In allows login.

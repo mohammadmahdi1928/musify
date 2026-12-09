@@ -361,7 +361,7 @@ class AuthSessionNotifier extends Notifier<AuthSessionState> {
     await ref.read(spotifyAuthServiceProvider).signOut();
     if (!kIsWeb && Platform.isAndroid) {
       try {
-        await const MethodChannel('com.example.musify/cookies')
+        await const MethodChannel('ir.mmdmti.musify/cookies')
             .invokeMethod('clearCookies');
       } catch (_) {}
     }
