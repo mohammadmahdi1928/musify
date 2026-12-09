@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Musify — Listen &amp; Share</title>
-  <meta property="og:title" content="Musify — پخش آنلاین موزیک" />
-  <meta property="og:description" content="برای پخش مستقیم در اپلیکیشن Musify لمس کنید." />
+  <meta property="og:title" content="Musify — Serverless Music Streaming" />
+  <meta property="og:description" content="Tap to listen directly in Musify — open-source Material 3 Spotify client." />
   <meta property="og:type" content="music.song" />
   <meta name="theme-color" content="#111312" />
   <style>
@@ -48,8 +48,8 @@
       display: grid;
       place-items: center;
     }
-    h1 { margin: 0 0 8px; font-size: 22px; }
-    p { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    h1 { margin: 0 0 8px; font-size: 22px; letter-spacing: -0.02em; }
+    p { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.55; }
     .meta {
       background: #141816;
       border: 1px solid var(--border);
@@ -94,16 +94,16 @@
       </svg>
     </div>
     <h1>Musify</h1>
-    <p id="subtitle">اگر اپلیکیشن Musify روی گوشی شما نصب است، دکمه زیر را لمس کنید تا مستقیم باز شود.</p>
+    <p id="subtitle">Open this link in Musify to stream the full track immediately, or download the app below.</p>
 
     <div id="meta" class="meta">
       <strong id="metaTitle"></strong>
       <span id="metaArtist"></span>
     </div>
 
-    <a id="openMusify" class="btn btn-primary" href="musify://play">باز کردن در Musify</a>
-    <a id="openSpotify" class="btn btn-secondary" href="https://open.spotify.com/" style="display:none">باز کردن در Spotify</a>
-    <a id="downloadApk" class="btn btn-secondary" href="https://github.com/mohammadmahdi1928/musify/releases/latest">دانلود اپلیکیشن Musify</a>
+    <a id="openMusify" class="btn btn-primary" href="musify://play">Open in Musify</a>
+    <a id="openSpotify" class="btn btn-secondary" href="https://open.spotify.com/" style="display:none">Open in Spotify</a>
+    <a id="downloadApk" class="btn btn-secondary" href="https://github.com/mohammadmahdi1928/musify/releases/latest">Download Musify APK</a>
     <div class="hint">100% Serverless &amp; Open-Source</div>
   </main>
 
@@ -158,7 +158,6 @@
         openSpotify.style.display = "block";
       }
 
-      // Attempt automatic handoff when opened in mobile browser.
       if (track || playlist || album || artist || title) {
         setTimeout(function () {
           window.location.href = appUrl;
