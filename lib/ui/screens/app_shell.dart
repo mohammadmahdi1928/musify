@@ -145,7 +145,8 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final playerState = ref.watch(playerProvider);
+    final hasActiveTrack =
+        ref.watch(playerProvider.select((s) => s.hasActiveTrack));
 
     final pages = [
       HomeScreen(
@@ -221,7 +222,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               ).animate(anim),
               child: FadeTransition(opacity: anim, child: child),
             ),
-            child: playerState.hasActiveTrack
+            child: hasActiveTrack
                 ? (isWideLayout
                     ? const SafeArea(
                         key: ValueKey('mini_wide'),
@@ -306,7 +307,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             const SingleActivator(LogicalKeyboardKey.space): () {
               final focus = FocusManager.instance.primaryFocus;
               final isTyping = focus?.context?.widget is EditableText;
-              if (!isTyping && playerState.hasActiveTrack) {
+              if (!isTyping && hasActiveTrack) {
                 ref.read(playerProvider.notifier).togglePlayPause();
               }
             },

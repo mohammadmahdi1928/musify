@@ -825,7 +825,11 @@ class _HomeSectionBlock extends ConsumerWidget {
   }
 
   Widget _buildTrackList(BuildContext context, WidgetRef ref) {
-    final playerState = ref.watch(playerProvider);
+    final activePlayback = ref.watch(
+      playerProvider.select(
+        (s) => (s.currentTrack?.id, s.resolvedStream?.activeCandidate.source),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -835,13 +839,11 @@ class _HomeSectionBlock extends ConsumerWidget {
           child: Column(
             children: List.generate(section.tracks.length, (index) {
               final track = section.tracks[index];
-              final isActive = playerState.currentTrack?.id == track.id;
+              final isActive = activePlayback.$1 == track.id;
               return TrackTile(
                 track: track,
                 isActive: isActive,
-                activeSource: isActive
-                    ? playerState.resolvedStream?.activeCandidate.source
-                    : null,
+                activeSource: isActive ? activePlayback.$2 : null,
                 onTap: () => ref
                     .read(playerProvider.notifier)
                     .playTracks(section.tracks, startIndex: index),

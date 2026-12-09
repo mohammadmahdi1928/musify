@@ -155,9 +155,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   Widget _buildFilteredContent(BuildContext context, LibraryData data) {
     final l10n = context.l10n;
-    final playerState = ref.watch(playerProvider);
 
     if (_filter == _LibraryFilter.liked) {
+      final activePlayback = ref.watch(
+        playerProvider.select(
+          (s) => (s.currentTrack?.id, s.resolvedStream?.activeCandidate.source),
+        ),
+      );
       if (data.likedTracks.isEmpty) {
         return MusifyEmptyState(
           icon: Icons.favorite_border,
@@ -173,13 +177,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         itemCount: data.likedTracks.length,
         itemBuilder: (context, index) {
           final track = data.likedTracks[index];
-          final isActive = playerState.currentTrack?.id == track.id;
+          final isActive = activePlayback.$1 == track.id;
           return TrackTile(
             track: track,
             isActive: isActive,
-            activeSource: isActive
-                ? playerState.resolvedStream?.activeCandidate.source
-                : null,
+            activeSource: isActive ? activePlayback.$2 : null,
             onTap: () => ref
                 .read(playerProvider.notifier)
                 .playTracks(data.likedTracks, startIndex: index),

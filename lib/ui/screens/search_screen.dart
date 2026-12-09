@@ -47,7 +47,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final searchState = ref.watch(searchControllerProvider);
-    final playerState = ref.watch(playerProvider);
+    final activePlayback = ref.watch(
+      playerProvider.select(
+        (s) => (s.currentTrack?.id, s.resolvedStream?.activeCandidate.source),
+      ),
+    );
     final authState = ref.watch(authSessionProvider);
 
     final l10n = context.l10n;
@@ -130,7 +134,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ),
             const SizedBox(height: 8),
             Expanded(
-              child: _buildBody(context, searchState, playerState),
+              child: _buildBody(
+                context,
+                searchState,
+                activePlayback.$1,
+                activePlayback.$2,
+              ),
             ),
           ],
         ),
@@ -141,7 +150,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _buildBody(
     BuildContext context,
     SearchResultsState searchState,
-    dynamic playerState,
+    String? activeTrackId,
+    AudioSourceType? activeSource,
   ) {
     final l10n = context.l10n;
     if (searchState.isSearching) {
@@ -243,13 +253,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ),
           ...List.generate(searchState.spotifyTracks.length, (index) {
             final track = searchState.spotifyTracks[index];
-            final isActive = playerState.currentTrack?.id == track.id;
+            final isActive = activeTrackId == track.id;
             return TrackTile(
               track: track,
               isActive: isActive,
-              activeSource: isActive
-                  ? playerState.resolvedStream?.activeCandidate.source
-                  : null,
+              activeSource: isActive ? activeSource : null,
               onTap: () => ref
                   .read(playerProvider.notifier)
                   .playTracks(searchState.spotifyTracks, startIndex: index),
@@ -275,7 +283,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ...List.generate(searchState.fallbackCandidates.length, (index) {
             final cand = searchState.fallbackCandidates[index];
             final track = MusifyTrack.fromCandidate(cand);
-            final isActive = playerState.currentTrack?.id == track.id;
+            final isActive = activeTrackId == track.id;
             return TrackTile(
               track: track,
               isActive: isActive,

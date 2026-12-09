@@ -19,15 +19,13 @@ class ArtworkImage extends StatelessWidget {
   final String fallbackLabel;
   final bool circular;
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+  Widget _buildPlaceholder(ColorScheme scheme) {
     final cleanLabel = fallbackLabel.trim();
     final initial = cleanLabel.isNotEmpty
         ? cleanLabel.characters.first.toUpperCase()
         : 'M';
 
-    final placeholder = Container(
+    return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
@@ -45,18 +43,30 @@ class ArtworkImage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
 
     if (url == null || url!.trim().isEmpty) {
-      return placeholder;
+      return _buildPlaceholder(scheme);
     }
+
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cachePx = (size * dpr).round().clamp(64, 512);
 
     final image = CachedNetworkImage(
       imageUrl: url!,
       width: size,
       height: size,
+      memCacheWidth: cachePx,
+      memCacheHeight: cachePx,
       fit: BoxFit.cover,
-      placeholder: (_, _) => placeholder,
-      errorWidget: (_, _, _) => placeholder,
+      fadeInDuration: const Duration(milliseconds: 100),
+      fadeOutDuration: Duration.zero,
+      placeholder: (_, _) => _buildPlaceholder(scheme),
+      errorWidget: (_, _, _) => _buildPlaceholder(scheme),
     );
 
     if (circular) {

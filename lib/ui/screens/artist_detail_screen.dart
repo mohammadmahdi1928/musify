@@ -57,7 +57,11 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final playerState = ref.watch(playerProvider);
+    final activePlayback = ref.watch(
+      playerProvider.select(
+        (s) => (s.currentTrack?.id, s.resolvedStream?.activeCandidate.source),
+      ),
+    );
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -212,13 +216,11 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                     itemCount: tracks.length,
                     itemBuilder: (context, index) {
                       final track = tracks[index];
-                      final isActive = playerState.currentTrack?.id == track.id;
+                      final isActive = activePlayback.$1 == track.id;
                       return TrackTile(
                         track: track,
                         isActive: isActive,
-                        activeSource: isActive
-                            ? playerState.resolvedStream?.activeCandidate.source
-                            : null,
+                        activeSource: isActive ? activePlayback.$2 : null,
                         onTap: () => ref
                             .read(playerProvider.notifier)
                             .playTracks(tracks, startIndex: index),

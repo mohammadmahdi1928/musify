@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/music_models.dart';
+import '../../models/stream_source.dart';
 import '../../providers/app_providers.dart';
 import '../../services/share/musify_link_service.dart';
 import '../widgets/artwork_image.dart';
@@ -85,7 +86,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         : '${widget.album!.artistName}${widget.album!.releaseDate != null ? " · ${widget.album!.releaseDate}" : ""}';
     final imageUrl = widget.playlist?.imageUrl ?? widget.album?.imageUrl;
 
-    final playerState = ref.watch(playerProvider);
+    final activePlayback = ref.watch(
+      playerProvider.select(
+        (s) => (s.currentTrack?.id, s.resolvedStream?.activeCandidate.source),
+      ),
+    );
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -128,7 +133,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               title: title,
               subtitle: subtitle,
               imageUrl: imageUrl,
-              playerState: playerState,
+              activeTrackId: activePlayback.$1,
+              activeSource: activePlayback.$2,
               scheme: scheme,
             )
           : FutureBuilder<List<MusifyTrack>>(
@@ -157,7 +163,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   title: title,
                   subtitle: subtitle,
                   imageUrl: imageUrl,
-                  playerState: playerState,
+                  activeTrackId: activePlayback.$1,
+                  activeSource: activePlayback.$2,
                   scheme: scheme,
                 );
               },
@@ -171,7 +178,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     required String title,
     required String subtitle,
     required String? imageUrl,
-    required dynamic playerState,
+    required String? activeTrackId,
+    required AudioSourceType? activeSource,
     required ColorScheme scheme,
   }) {
     return CustomScrollView(
@@ -302,14 +310,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     itemCount: tracks.length,
                     itemBuilder: (context, index) {
                       final track = tracks[index];
-                      final isActive =
-                          playerState.currentTrack?.id == track.id;
+                      final isActive = activeTrackId == track.id;
                       return TrackTile(
                         track: track,
                         isActive: isActive,
-                        activeSource: isActive
-                            ? playerState.resolvedStream?.activeCandidate.source
-                            : null,
+                        activeSource: isActive ? activeSource : null,
                         onTap: () => ref
                             .read(playerProvider.notifier)
                             .playTracks(tracks, startIndex: index),
