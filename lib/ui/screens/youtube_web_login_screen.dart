@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/l10n/app_strings.dart';
 
@@ -47,8 +48,9 @@ class _YouTubeWebLoginScreenState extends State<YouTubeWebLoginScreen> {
             await _tryCaptureCookies();
           },
         ),
-      )
-      ..loadRequest(Uri.parse(_loginUrl));
+      );
+
+    unawaited(_configureAndLoad());
 
     if (!kIsWeb && Platform.isAndroid) {
       _cookiePollTimer = Timer.periodic(
@@ -56,6 +58,18 @@ class _YouTubeWebLoginScreenState extends State<YouTubeWebLoginScreen> {
         (_) => _tryCaptureCookies(),
       );
     }
+  }
+
+  Future<void> _configureAndLoad() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      final platform = _controller.platform;
+      if (platform is AndroidWebViewController) {
+        final cookieManager =
+            WebViewCookieManager().platform as AndroidWebViewCookieManager;
+        await cookieManager.setAcceptThirdPartyCookies(platform, true);
+      }
+    }
+    await _controller.loadRequest(Uri.parse(_loginUrl));
   }
 
   @override

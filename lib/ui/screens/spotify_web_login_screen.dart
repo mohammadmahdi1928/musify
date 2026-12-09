@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../services/spotify/spotify_web_session_service.dart';
@@ -43,6 +44,10 @@ class _SpotifyWebLoginScreenState extends State<SpotifyWebLoginScreen> {
       'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F';
   static const _signUpUrl =
       'https://www.spotify.com/signup?forward_url=https%3A%2F%2Fopen.spotify.com%2F';
+  // Clean Android Chrome UA (no "; wv" token and matches Android platform so
+  // Spotify's reCAPTCHA / anti-fraud and Google Sign-In do not reject login).
+  static const _androidChromeUa =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36';
 
   late final WebViewController _controller;
   late bool _isSignUpMode;
@@ -58,7 +63,11 @@ class _SpotifyWebLoginScreenState extends State<SpotifyWebLoginScreen> {
     _isSignUpMode = widget.startWithSignUp;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(SpotifyWebSessionService.desktopUserAgent)
+      ..setUserAgent(
+        !kIsWeb && Platform.isAndroid
+            ? _androidChromeUa
+            : SpotifyWebSessionService.desktopUserAgent,
+      )
       ..addJavaScriptChannel(
         'MusifyAuth',
         onMessageReceived: (message) {
@@ -75,8 +84,9 @@ class _SpotifyWebLoginScreenState extends State<SpotifyWebLoginScreen> {
             await _tryCaptureSession(currentUrl: url);
           },
         ),
-      )
-      ..loadRequest(Uri.parse(_isSignUpMode ? _signUpUrl : _loginUrl));
+      );
+
+    unawaited(_configureAndLoad());
 
     if (!kIsWeb && Platform.isAndroid) {
       _cookiePollTimer = Timer.periodic(
@@ -84,6 +94,20 @@ class _SpotifyWebLoginScreenState extends State<SpotifyWebLoginScreen> {
         (_) => _tryReadAndroidSpDc(),
       );
     }
+  }
+
+  Future<void> _configureAndLoad() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      final platform = _controller.platform;
+      if (platform is AndroidWebViewController) {
+        final cookieManager =
+            WebViewCookieManager().platform as AndroidWebViewCookieManager;
+        await cookieManager.setAcceptThirdPartyCookies(platform, true);
+      }
+    }
+    await _controller.loadRequest(
+      Uri.parse(_isSignUpMode ? _signUpUrl : _loginUrl),
+    );
   }
 
   void _toggleAuthMode() {
