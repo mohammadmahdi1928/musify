@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.example.musify",
+      "sha256_cert_fingerprints": [
+        "24:CD:07:2F:FD:4A:6E:6F:F8:F2:14:EE:12:B3:B5:BA:BE:F0:C3:73:9C:BD:72:A9:88:4B:95:23:BB:93:B8:E8"
+      ]
+    }
+  }
+]

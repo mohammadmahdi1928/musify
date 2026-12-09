@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Musify — Listen &amp; Share</title>
+  <meta property="og:title" content="Musify — پخش آنلاین موزیک" />
+  <meta property="og:description" content="برای پخش مستقیم در اپلیکیشن Musify لمس کنید." />
+  <meta property="og:type" content="music.song" />
+  <meta name="theme-color" content="#111312" />
+  <style>
+    :root {
+      --bg: #111312;
+      --surface: #1a1e1c;
+      --border: #2d3530;
+      --primary: #2fd17e;
+      --on-primary: #042111;
+      --text: #eceeec;
+      --muted: #b5beb7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px 24px;
+      text-align: center;
+    }
+    .logo {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 16px;
+      border-radius: 16px;
+      background: #111312;
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+    }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    p { margin: 0 0 20px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .meta {
+      background: #141816;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 20px;
+      font-size: 14px;
+      display: none;
+    }
+    .meta strong { display: block; color: var(--text); margin-bottom: 2px; }
+    .meta span { color: var(--muted); font-size: 13px; }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 13px 18px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 15px;
+      text-decoration: none;
+      margin-bottom: 10px;
+      transition: opacity 0.15s ease;
+    }
+    .btn:active { opacity: 0.85; }
+    .btn-primary { background: var(--primary); color: var(--on-primary); }
+    .btn-secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="logo" aria-hidden="true">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="#2FD17E">
+        <rect x="2.9" y="9.8" width="2.2" height="4.4" rx="1.1" />
+        <rect x="6.9" y="5.8" width="2.2" height="12.4" rx="1.1" />
+        <rect x="10.9" y="2.2" width="2.2" height="19.6" rx="1.1" />
+        <rect x="14.9" y="5.8" width="2.2" height="12.4" rx="1.1" />
+        <rect x="18.9" y="9.8" width="2.2" height="4.4" rx="1.1" />
+      </svg>
+    </div>
+    <h1>Musify</h1>
+    <p id="subtitle">اگر اپلیکیشن Musify روی گوشی شما نصب است، دکمه زیر را لمس کنید تا مستقیم باز شود.</p>
+
+    <div id="meta" class="meta">
+      <strong id="metaTitle"></strong>
+      <span id="metaArtist"></span>
+    </div>
+
+    <a id="openMusify" class="btn btn-primary" href="musify://play">باز کردن در Musify</a>
+    <a id="openSpotify" class="btn btn-secondary" href="https://open.spotify.com/" style="display:none">باز کردن در Spotify</a>
+    <a id="downloadApk" class="btn btn-secondary" href="https://github.com/mohammadmahdi1928/musify/releases/latest">دانلود اپلیکیشن Musify</a>
+    <div class="hint">100% Serverless &amp; Open-Source</div>
+  </main>
+
+  <script>
+    (function () {
+      const q = new URLSearchParams(window.location.search);
+      const track = q.get("track");
+      const playlist = q.get("playlist");
+      const album = q.get("album");
+      const artist = q.get("artist");
+      const title = q.get("t");
+      const artistName = q.get("a");
+      const source = q.get("s");
+      const sourceId = q.get("id");
+
+      let appUrl = "musify://play";
+      let spotifyUrl = "";
+
+      if (track) {
+        appUrl = "musify://track/" + encodeURIComponent(track);
+        spotifyUrl = "https://open.spotify.com/track/" + encodeURIComponent(track);
+      } else if (playlist) {
+        appUrl = "musify://playlist/" + encodeURIComponent(playlist);
+        spotifyUrl = "https://open.spotify.com/playlist/" + encodeURIComponent(playlist);
+      } else if (album) {
+        appUrl = "musify://album/" + encodeURIComponent(album);
+        spotifyUrl = "https://open.spotify.com/album/" + encodeURIComponent(album);
+      } else if (artist) {
+        appUrl = "musify://artist/" + encodeURIComponent(artist);
+        spotifyUrl = "https://open.spotify.com/artist/" + encodeURIComponent(artist);
+      } else if (title) {
+        const p = new URLSearchParams({ t: title });
+        if (artistName) p.set("a", artistName);
+        if (source) p.set("s", source);
+        if (sourceId) p.set("id", sourceId);
+        appUrl = "musify://play?" + p.toString();
+      }
+
+      if (title) {
+        document.getElementById("meta").style.display = "block";
+        document.getElementById("metaTitle").textContent = title;
+        document.getElementById("metaArtist").textContent = artistName || "";
+        document.title = title + (artistName ? " — " + artistName : "") + " | Musify";
+      }
+
+      const openMusify = document.getElementById("openMusify");
+      openMusify.href = appUrl;
+
+      if (spotifyUrl) {
+        const openSpotify = document.getElementById("openSpotify");
+        openSpotify.href = spotifyUrl;
+        openSpotify.style.display = "block";
+      }
+
+      // Attempt automatic handoff when opened in mobile browser.
+      if (track || playlist || album || artist || title) {
+        setTimeout(function () {
+          window.location.href = appUrl;
+        }, 120);
+      }
+    })();
+  </script>
+</body>
+</html>

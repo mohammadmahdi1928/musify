@@ -1,0 +1,336 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/l10n/app_strings.dart';
+import '../../models/music_models.dart';
+import '../../providers/app_providers.dart';
+import '../../services/share/musify_link_service.dart';
+import '../widgets/mini_player_bar.dart';
+import 'artist_detail_screen.dart';
+import 'home_screen.dart';
+import 'library_screen.dart';
+import 'now_playing_screen.dart';
+import 'playlist_detail_screen.dart';
+import 'search_screen.dart';
+import 'settings_screen.dart';
+
+class AppShell extends ConsumerStatefulWidget {
+  const AppShell({super.key});
+
+  @override
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
+  int _selectedIndex = 0;
+  final Set<int> _visitedTabs = {0};
+  StreamSubscription<ParsedMusifyLink>? _linkSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _initDeepLinks();
+  }
+
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initDeepLinks() async {
+    _linkSub = MusifyLinkService.instance.incomingLinks.listen(_handleIncomingLink);
+    final initial = await MusifyLinkService.instance.initializeAndGetInitialLink();
+    if (initial != null && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleIncomingLink(initial);
+      });
+    }
+  }
+
+  Future<void> _handleIncomingLink(ParsedMusifyLink link) async {
+    if (!mounted) return;
+    final l10n = context.l10n;
+    switch (link.type) {
+      case MusifyLinkType.track:
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 2),
+            content: Text(
+              l10n.t('Opening shared track...', 'در حال باز کردن آهنگ اشتراک‌گذاری‌شده...'),
+            ),
+          ),
+        );
+        final track = await ref
+            .read(spotifyApiServiceProvider)
+            .getTrackById(link.id);
+        if (!mounted) return;
+        if (track != null) {
+          unawaited(ref.read(playerProvider.notifier).playSingleTrack(track));
+          await Navigator.of(context).push(NowPlayingScreen.route());
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                l10n.t('Could not load shared track.', 'بارگذاری آهنگ اشتراک‌گذاری‌شده ممکن نشد.'),
+              ),
+            ),
+          );
+        }
+        break;
+      case MusifyLinkType.directTrack:
+        final track = MusifyTrack(
+          id: link.id,
+          title: link.title ?? 'Shared Track',
+          artists: [if (link.artist != null && link.artist!.isNotEmpty) link.artist!],
+          duration: Duration.zero,
+        );
+        unawaited(ref.read(playerProvider.notifier).playSingleTrack(track));
+        await Navigator.of(context).push(NowPlayingScreen.route());
+        break;
+      case MusifyLinkType.playlist:
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PlaylistDetailScreen(
+              playlist: MusifyPlaylist(
+                id: link.id,
+                name: l10n.t('Shared Playlist', 'فهرست پخش اشتراک‌گذاری‌شده'),
+                description: '',
+                ownerName: 'Spotify',
+                ownerId: 'spotify',
+                isOwnedByCurrentUser: false,
+                uri: 'spotify:playlist:${link.id}',
+              ),
+            ),
+          ),
+        );
+        break;
+      case MusifyLinkType.album:
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PlaylistDetailScreen(
+              album: MusifyAlbum(
+                id: link.id,
+                name: l10n.t('Shared Album', 'آلبوم اشتراک‌گذاری‌شده'),
+                artistName: 'Spotify',
+              ),
+            ),
+          ),
+        );
+        break;
+      case MusifyLinkType.artist:
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ArtistDetailScreen(
+              artist: MusifyArtist(
+                id: link.id,
+                name: l10n.t('Artist', 'هنرمند'),
+              ),
+            ),
+          ),
+        );
+        break;
+    }
+  }
+
+  void _goTo(int index) {
+    setState(() {
+      _selectedIndex = index;
+      _visitedTabs.add(index);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final playerState = ref.watch(playerProvider);
+
+    final pages = [
+      HomeScreen(
+        onNavigateToSearch: () => _goTo(1),
+        onNavigateToSettings: () => _goTo(3),
+      ),
+      if (_visitedTabs.contains(1)) const SearchScreen() else const SizedBox.shrink(),
+      if (_visitedTabs.contains(2))
+        LibraryScreen(onConnectSpotify: () => _goTo(0))
+      else
+        const SizedBox.shrink(),
+      if (_visitedTabs.contains(3))
+        const SettingsScreen()
+      else
+        const SizedBox.shrink(),
+    ];
+
+    final l10n = context.l10n;
+    final destinations = [
+      (Icons.home_outlined, Icons.home_rounded, l10n.navHome),
+      (Icons.search_outlined, Icons.search_rounded, l10n.navSearch),
+      (Icons.library_music_outlined, Icons.library_music_rounded, l10n.navLibrary),
+      (Icons.settings_outlined, Icons.settings_rounded, l10n.navSettings),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final isTabletOrDesktop = width >= 640;
+        final isExtendedDesktop = width >= 1024;
+
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
+        final tabDuration =
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 200);
+        final content = Stack(
+          fit: StackFit.expand,
+          children: List.generate(pages.length, (i) {
+            final isSelected = i == _selectedIndex;
+            return ExcludeSemantics(
+              excluding: !isSelected,
+              child: IgnorePointer(
+                ignoring: !isSelected,
+                child: AnimatedSlide(
+                  duration: tabDuration,
+                  curve: Curves.easeOutCubic,
+                  offset: isSelected ? Offset.zero : const Offset(0, 0.014),
+                  child: AnimatedOpacity(
+                    duration: tabDuration,
+                    curve: Curves.easeOutCubic,
+                    opacity: isSelected ? 1.0 : 0.0,
+                    child: TickerMode(
+                      enabled: isSelected,
+                      child: pages[i],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        );
+
+        final miniPlayerAnimDuration =
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 240);
+        Widget animatedMiniPlayer({required bool isWideLayout}) {
+          return AnimatedSwitcher(
+            duration: miniPlayerAnimDuration,
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 1),
+                end: Offset.zero,
+              ).animate(anim),
+              child: FadeTransition(opacity: anim, child: child),
+            ),
+            child: playerState.hasActiveTrack
+                ? (isWideLayout
+                    ? const SafeArea(
+                        key: ValueKey('mini_wide'),
+                        top: false,
+                        child: MiniPlayerBar(isWideLayout: true),
+                      )
+                    : const MiniPlayerBar(
+                        key: ValueKey('mini_compact'),
+                        isWideLayout: false,
+                      ))
+                : const SizedBox.shrink(key: ValueKey('mini_none')),
+          );
+        }
+
+        Widget body;
+        if (isTabletOrDesktop) {
+          body = Column(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    NavigationRail(
+                      extended: isExtendedDesktop,
+                      selectedIndex: _selectedIndex,
+                      onDestinationSelected: _goTo,
+                      labelType: isExtendedDesktop
+                          ? NavigationRailLabelType.none
+                          : NavigationRailLabelType.all,
+                      leading: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.graphic_eq_rounded,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            if (isExtendedDesktop) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                'Musify',
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      destinations: destinations
+                          .map(
+                            (d) => NavigationRailDestination(
+                              icon: Icon(d.$1),
+                              selectedIcon: Icon(d.$2),
+                              label: Text(d.$3),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const VerticalDivider(width: 1),
+                    Expanded(child: content),
+                  ],
+                ),
+              ),
+              animatedMiniPlayer(isWideLayout: true),
+            ],
+          );
+        } else {
+          body = Stack(
+            children: [
+              content,
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: animatedMiniPlayer(isWideLayout: false),
+              ),
+            ],
+          );
+        }
+
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.space): () {
+              final focus = FocusManager.instance.primaryFocus;
+              final isTyping = focus?.context?.widget is EditableText;
+              if (!isTyping && playerState.hasActiveTrack) {
+                ref.read(playerProvider.notifier).togglePlayPause();
+              }
+            },
+          },
+          child: Scaffold(
+            body: body,
+            bottomNavigationBar: isTabletOrDesktop
+                ? null
+                : NavigationBar(
+                    selectedIndex: _selectedIndex,
+                    onDestinationSelected: _goTo,
+                    destinations: destinations
+                        .map(
+                          (d) => NavigationDestination(
+                            icon: Icon(d.$1),
+                            selectedIcon: Icon(d.$2),
+                            label: d.$3,
+                          ),
+                        )
+                        .toList(),
+                  ),
+          ),
+        );
+      },
+    );
+  }
+}
