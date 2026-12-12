@@ -273,8 +273,8 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
           state = state.copyWith(isPlaying: false, position: Duration.zero);
         },
       );
-    } catch (_) {
-      // Headless tests without platform audio plugins still allow state inspection.
+    } catch (e) {
+      debugPrint('[MusifyPlayer] AudioPlayer init skipped/failed: $e');
     }
   }
 
@@ -749,11 +749,30 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
 
       final awaitedPrefetch =
           prefetchedHit ?? (inFlightPrefetch != null ? await inFlightPrefetch : null);
-      var resolved = awaitedPrefetch ??
-          await _resolver.resolveForTrack(
+      ResolvedStream resolved;
+      if (awaitedPrefetch != null) {
+        resolved = awaitedPrefetch;
+      } else {
+        try {
+          resolved = await _resolver.resolveForTrack(
             track,
             forcedCandidate: forcedCandidate,
           );
+        } catch (e) {
+          if (epoch != _playEpoch) return;
+          if (track.directCandidate != null && forcedCandidate == null) {
+            debugPrint(
+              '[MusifyPlayer] Direct ${track.directCandidate!.source.name} failed ($e); falling back to multi-source resolver',
+            );
+            resolved = await _resolver.resolveForTrack(
+              track,
+              bypassCache: true,
+            );
+          } else {
+            rethrow;
+          }
+        }
+      }
       if (epoch != _playEpoch) return;
 
       // Refresh signed SoundCloud CloudFront URL if prefetched > 75s ago

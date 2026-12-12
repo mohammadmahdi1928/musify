@@ -84,7 +84,7 @@ class StreamResolverService {
       }
     }
 
-    if (track.directCandidate != null) {
+    if (track.directCandidate != null && !bypassCache) {
       final direct = track.directCandidate!;
       final url = await resolveCandidateUrl(direct);
       if (url != null && url.isNotEmpty) {

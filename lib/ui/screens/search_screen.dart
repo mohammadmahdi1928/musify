@@ -75,17 +75,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width >= 760
-                        ? 540
-                        : double.infinity,
-                  ),
-                  child: TextField(
+            if (MediaQuery.sizeOf(context).width < 960)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width >= 760
+                          ? 540
+                          : double.infinity,
+                    ),
+                    child: TextField(
                 controller: _controller,
                 textInputAction: TextInputAction.search,
                 onSubmitted: _runSearch,

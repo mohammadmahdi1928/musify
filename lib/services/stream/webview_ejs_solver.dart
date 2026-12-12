@@ -23,6 +23,8 @@ class WebViewEJSSolver extends BaseEJSSolver {
 
   WebViewController? _controller;
   HttpServer? _localServer;
+  Process? _desktopProcess;
+  File? _desktopWorkerFile;
   Completer<void>? _initCompleter;
   bool _failedInit = false;
   int _seq = 0;
@@ -235,8 +237,47 @@ if (typeof jsc !== 'function' && jsc && typeof jsc.default === 'function') {
     return EJSBuilder.getJSModules().timeout(const Duration(seconds: 12));
   }
 
+  static bool _desktopRuntimeChecked = false;
+  static String? _desktopNodePath;
+
+  static String? _findDesktopNodePath() {
+    if (_desktopRuntimeChecked) return _desktopNodePath;
+    _desktopRuntimeChecked = true;
+    if (kIsWeb || Platform.isAndroid || Platform.isIOS) return null;
+
+    final candidates = <String>[
+      if (Platform.isWindows) ...const [
+        r'C:\Program Files\nodejs\node.exe',
+        r'C:\Program Files (x86)\nodejs\node.exe',
+      ],
+      'node',
+      'bun',
+    ];
+    for (final bin in candidates) {
+      try {
+        if (bin.contains(Platform.pathSeparator) && !File(bin).existsSync()) {
+          continue;
+        }
+        final probe = Process.runSync(bin, const ['--version']);
+        if (probe.exitCode == 0) {
+          _desktopNodePath = bin;
+          debugPrint('[MusifyYouTube] Desktop JS runtime detected: $bin');
+          return _desktopNodePath;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static bool get _isDesktopJsPlatform =>
+      !kIsWeb &&
+      !Platform.environment.containsKey('FLUTTER_TEST') &&
+      (Platform.isWindows || Platform.isLinux || Platform.isMacOS) &&
+      _findDesktopNodePath() != null;
+
   static bool get isSupportedPlatform =>
-      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      !kIsWeb &&
+      (Platform.isAndroid || Platform.isIOS || _isDesktopJsPlatform);
 
   void warmUp() {
     if (!isSupportedPlatform || _initCompleter != null) return;
@@ -252,6 +293,8 @@ if (typeof jsc !== 'function' && jsc && typeof jsc.default === 'function') {
     _pending.clear();
     _tasks.clear();
     _controller = null;
+    _desktopProcess?.kill();
+    _desktopProcess = null;
     _initCompleter = null;
     _failedInit = false;
     final oldServer = _localServer;
@@ -261,6 +304,85 @@ if (typeof jsc !== 'function' && jsc && typeof jsc.default === 'function') {
         await oldServer.close(force: true);
       } catch (_) {}
     }
+  }
+
+  Future<void> _ensureDesktopWorkerReady(Completer<void> completer) async {
+    final nodeBin = _findDesktopNodePath();
+    if (nodeBin == null) {
+      throw UnsupportedError('No desktop Node.js runtime available.');
+    }
+    final modulesJs = await _loadEjsModules();
+    final workerScript = '''
+$modulesJs
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+process.stdout.write(JSON.stringify({ id: '__check', ok: typeof globalThis.jsc === 'function', res: String(typeof globalThis.jsc === 'function') }) + '\\n');
+rl.on('line', (line) => {
+  if (!line || !line.trim()) return;
+  let req;
+  try { req = JSON.parse(line); } catch (e) { return; }
+  const id = req.id;
+  try {
+    let out;
+    if (req.rawCode) {
+      out = (0, eval)(req.rawCode);
+      if (typeof out !== 'string') out = JSON.stringify(out);
+    } else {
+      const resObj = globalThis.jsc(req.arg);
+      out = JSON.stringify(resObj);
+    }
+    process.stdout.write(JSON.stringify({ id, ok: true, res: out }) + '\\n');
+  } catch (e) {
+    process.stdout.write(JSON.stringify({ id, ok: false, err: String(e && e.message ? e.message : e) }) + '\\n');
+  }
+});
+''';
+
+    final file = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}musify_ejs_worker_$pid.js',
+    );
+    await file.writeAsString(workerScript);
+    _desktopWorkerFile = file;
+
+    final checkCompleter = Completer<String>();
+    _pending['__check'] = checkCompleter;
+
+    final proc = await Process.start(nodeBin, [file.path]);
+    _desktopProcess = proc;
+
+    proc.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      final trimmed = line.trim();
+      if (!trimmed.startsWith('{')) return;
+      try {
+        final msg = jsonDecode(trimmed) as Map<String, dynamic>;
+        final id = msg['id']?.toString() ?? '';
+        final pending = _pending.remove(id);
+        if (pending == null || pending.isCompleted) return;
+        if (msg['ok'] == true) {
+          pending.complete(msg['res']?.toString() ?? '');
+        } else {
+          pending.completeError(
+            Exception(msg['err']?.toString() ?? 'Desktop EJS execution failed'),
+          );
+        }
+      } catch (_) {}
+    });
+
+    unawaited(
+      proc.exitCode.then((_) {
+        if (_desktopProcess == proc) {
+          _desktopProcess = null;
+          _initCompleter = null;
+        }
+      }),
+    );
+
+    final ready = await checkCompleter.future.timeout(const Duration(seconds: 8));
+    debugPrint('[MusifyYouTube] Desktop Node EJS solver ready (jsc=$ready)');
+    completer.complete();
   }
 
   Future<void> _ensureReady() async {
@@ -273,6 +395,18 @@ if (typeof jsc !== 'function' && jsc && typeof jsc.default === 'function') {
 
     final completer = Completer<void>();
     _initCompleter = completer;
+
+    if (_isDesktopJsPlatform) {
+      try {
+        await _ensureDesktopWorkerReady(completer);
+        return;
+      } catch (e) {
+        _pending.remove('__check');
+        _failedInit = true;
+        if (!completer.isCompleted) completer.completeError(e);
+        rethrow;
+      }
+    }
 
     try {
       final modulesJs = await _loadEjsModules();
@@ -442,10 +576,6 @@ self.onmessage = async function(ev) {
     for (var attempt = 0; attempt < 2; attempt++) {
       final sw = Stopwatch()..start();
       await _ensureReady();
-      final ctrl = _controller;
-      if (ctrl == null) {
-        throw StateError('WebViewController not initialized.');
-      }
 
       final reqId = 'ejs_${++_seq}';
       final completer = Completer<String>();
@@ -455,11 +585,26 @@ self.onmessage = async function(ev) {
         debugPrint(
           '[MusifyYouTube] EJS start req=$reqId json=${jsonArg != null} len=${jsCode.length}',
         );
-        if (jsonArg != null) {
-          _tasks[reqId] = jsonArg;
-          await ctrl.runJavaScript('globalThis.__runEjsTask("$reqId");');
+        if (_isDesktopJsPlatform) {
+          final proc = _desktopProcess;
+          if (proc == null) {
+            throw StateError('Desktop EJS worker process not running.');
+          }
+          final payload = jsonArg != null
+              ? '{"id":${jsonEncode(reqId)},"arg":$jsonArg}\n'
+              : '${jsonEncode({'id': reqId, 'rawCode': jsCode})}\n';
+          proc.stdin.write(payload);
+          await proc.stdin.flush();
         } else {
-          final wrapped = '''
+          final ctrl = _controller;
+          if (ctrl == null) {
+            throw StateError('WebViewController not initialized.');
+          }
+          if (jsonArg != null) {
+            _tasks[reqId] = jsonArg;
+            await ctrl.runJavaScript('globalThis.__runEjsTask("$reqId");');
+          } else {
+            final wrapped = '''
 (function() {
   try {
     var out = $jsCode;
@@ -469,7 +614,8 @@ self.onmessage = async function(ev) {
   }
 })();
 ''';
-          await ctrl.runJavaScript(wrapped);
+            await ctrl.runJavaScript(wrapped);
+          }
         }
         final res = await completer.future.timeout(const Duration(seconds: 22));
         debugPrint(
@@ -513,6 +659,12 @@ self.onmessage = async function(ev) {
 
   Future<void> shutdown() async {
     dispose();
+    _desktopProcess?.kill();
+    _desktopProcess = null;
+    try {
+      await _desktopWorkerFile?.delete();
+    } catch (_) {}
+    _desktopWorkerFile = null;
     await _localServer?.close(force: true);
     _localServer = null;
     _controller = null;

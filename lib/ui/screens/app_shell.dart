@@ -557,15 +557,25 @@ class _AppShellState extends ConsumerState<AppShell>
               : const SizedBox.shrink(),
         );
 
-        return CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.space): () {
-              final focus = FocusManager.instance.primaryFocus;
-              final isTyping = focus?.context?.widget is EditableText;
-              if (!isTyping && hasActiveTrack) {
-                ref.read(playerProvider.notifier).togglePlayPause();
+        return Focus(
+          autofocus: false,
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.space) {
+              final focusCtx = FocusManager.instance.primaryFocus?.context;
+              final isTyping = focusCtx?.widget is EditableText ||
+                  (focusCtx
+                          ?.findAncestorWidgetOfExactType<EditableText>() !=
+                      null);
+              if (isTyping) {
+                return KeyEventResult.ignored;
               }
-            },
+              if (hasActiveTrack) {
+                ref.read(playerProvider.notifier).togglePlayPause();
+                return KeyEventResult.handled;
+              }
+            }
+            return KeyEventResult.ignored;
           },
           child: Scaffold(
             body: Column(
