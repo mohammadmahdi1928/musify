@@ -14,6 +14,7 @@ import 'ui/screens/app_shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
+    JustAudioMediaKit.title = 'Musify';
     JustAudioMediaKit.ensureInitialized();
   }
   await MusifyAudioHandler.ensureInitialized();

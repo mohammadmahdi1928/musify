@@ -188,14 +188,18 @@ class WebViewEJSSolver extends BaseEJSSolver {
 $libJs
 var _ejsMods = (lib && lib.lib) || (lib && lib.default) || lib;
 Object.assign(globalThis, _ejsMods);
-globalThis.require = function(name) {
+var _ejsRequire = function(name) {
   if (_ejsMods && _ejsMods[name]) return _ejsMods[name];
   throw new Error('Missing EJS module: ' + name);
 };
+globalThis.require = _ejsRequire;
+(function(require) {
 $coreJs
 if (typeof jsc !== 'function' && jsc && typeof jsc.default === 'function') {
   jsc = jsc.default;
 }
+globalThis.jsc = jsc;
+})(_ejsRequire);
 ''';
 
   static Future<String> _loadEjsModules() async {
@@ -313,8 +317,8 @@ if (typeof jsc !== 'function' && jsc && typeof jsc.default === 'function') {
     }
     final modulesJs = await _loadEjsModules();
     final workerScript = '''
-$modulesJs
 const readline = require('readline');
+$modulesJs
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 process.stdout.write(JSON.stringify({ id: '__check', ok: typeof globalThis.jsc === 'function', res: String(typeof globalThis.jsc === 'function') }) + '\\n');
 rl.on('line', (line) => {

@@ -627,6 +627,7 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
           s.resolvedStream?.activeCandidate,
           s.queue,
           s.currentIndex,
+          s.errorMessage,
         ),
       ),
     );
@@ -636,6 +637,7 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
     final activeCand = activeState.$2;
     final queue = activeState.$3;
     final idx = activeState.$4;
+    final errorMessage = activeState.$5;
     final nextTrack =
         (idx >= 0 && idx + 1 < queue.length) ? queue[idx + 1] : null;
     final scheme = Theme.of(context).colorScheme;
@@ -687,6 +689,24 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
                   color: scheme.onSurfaceVariant,
                 ),
           ),
+          if (errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: scheme.errorContainer.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                errorMessage,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+              ),
+            ),
+          ],
           if (activeCand != null) ...[
             const SizedBox(height: 12),
             Align(
