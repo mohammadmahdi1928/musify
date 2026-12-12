@@ -760,11 +760,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
               isResolving: false,
               resolvedStream: localResolved,
             );
+            unawaited(_audioPlayer!.play());
             if (_isDesktopMediaKit) {
-              await _audioPlayer!.play();
               _scheduleDesktopPlayWatchdog(epoch);
-            } else {
-              unawaited(_audioPlayer!.play());
             }
             _syncSystemNotification();
             return;
@@ -904,11 +902,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
                   resolvedAt: currentResolved.resolvedAt,
                 ),
               );
+              unawaited(_audioPlayer!.play());
               if (_isDesktopMediaKit) {
-                await _audioPlayer!.play();
                 _scheduleDesktopPlayWatchdog(epoch);
-              } else {
-                unawaited(_audioPlayer!.play());
               }
               _syncSystemNotification();
               // Delay background disk caching slightly so the player gets 100%
@@ -1086,7 +1082,7 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
         );
         try {
           await player.seek(const Duration(milliseconds: 50));
-          await player.play();
+          unawaited(player.play());
         } catch (_) {}
       }
     });

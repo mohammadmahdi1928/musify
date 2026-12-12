@@ -290,15 +290,29 @@ class SoundCloudProvider {
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
       final finalUrl = json['url']?.toString();
       if (finalUrl != null && finalUrl.startsWith('http')) {
-        // Freshly signed CloudFront/HLS URL minted moments ago by SoundCloud's
-        // transcoding API; skip redundant 1-1.5s HTTP probe roundtrip.
-        debugPrint('[MusifySoundCloud] Resolved "${candidate.title}" -> $finalUrl');
-        return finalUrl;
+        if (await _verifyStreamReachable(finalUrl)) {
+          debugPrint('[MusifySoundCloud] Verified "${candidate.title}" -> $finalUrl');
+          return finalUrl;
+        }
+        debugPrint('[MusifySoundCloud] Stream URL unreachable: $finalUrl');
       }
     } catch (e) {
       debugPrint('[MusifySoundCloud] Resolve error: $e');
       return null;
     }
     return null;
+  }
+
+  Future<bool> _verifyStreamReachable(String url) async {
+    try {
+      final req = http.Request('GET', Uri.parse(url));
+      req.headers['Range'] = 'bytes=0-1023';
+      final resp =
+          await _http.send(req).timeout(const Duration(milliseconds: 2500));
+      await resp.stream.drain<void>();
+      return resp.statusCode == 200 || resp.statusCode == 206;
+    } catch (_) {
+      return false;
+    }
   }
 }

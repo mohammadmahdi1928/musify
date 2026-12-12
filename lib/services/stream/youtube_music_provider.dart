@@ -71,17 +71,7 @@ class YouTubeMusicProvider {
         (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
     _cookiesLoaded = true;
     _failedVideos.clear();
-    _ipBotBlockedUntil = null;
   }
-
-  /// True while the user's current VPN IP is temporarily flagged by YouTube
-  /// ("Sign in to confirm you're not a bot" + 403 across all clients).
-  /// Cleared automatically after 90s or as soon as user signs in to YouTube.
-  bool get isIpBotBlocked =>
-      _ipBotBlockedUntil != null &&
-      DateTime.now().isBefore(_ipBotBlockedUntil!);
-
-  DateTime? _ipBotBlockedUntil;
 
   Future<String?> _getUserYouTubeCookies() async {
     if (_cookiesLoaded) return _userYouTubeCookies;
@@ -580,7 +570,6 @@ class YouTubeMusicProvider {
     var winnerFound = false;
     bool isCancelled() => winnerFound;
     Map<String, dynamic>? androidFallbackData;
-    var sawBotChallenge = false;
 
     // Race each Wave 1 client independently so a fast androidVr/android response
     // NEVER waits 4 seconds for iOS sw.js_data!
@@ -592,13 +581,8 @@ class YouTubeMusicProvider {
           final playability = data['playabilityStatus'] as Map<String, dynamic>?;
           final status = playability?['status']?.toString() ?? '';
           if (status != 'OK') {
-            final reason = (playability?['reason'] ?? status).toString();
-            if (reason.toLowerCase().contains('not a bot') ||
-                status == 'LOGIN_REQUIRED') {
-              sawBotChallenge = true;
-            }
             debugPrint(
-              '[MusifyYouTube] ${entry.label} unplayable for $videoId: $reason',
+              '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
             );
             return null;
           }
@@ -640,11 +624,11 @@ class YouTubeMusicProvider {
       final effectiveSts = cached?.sts;
 
       // Race Wave 2 clients independently instead of blocking on Future.wait;
-      // give TV audio-only a tiny 350ms head-start before launching MWEB/Safari.
+      // give TV audio-only a 900ms head-start before launching MWEB/Safari.
       final wave2Races = <Future<String?>>[];
       for (var i = 0; i < wave2Clients.length; i++) {
         final entry = wave2Clients[i];
-        final delayMs = i == 0 ? 0 : 350;
+        final delayMs = i == 0 ? 0 : 900;
         wave2Races.add(() async {
           if (delayMs > 0) {
             await Future<void>.delayed(Duration(milliseconds: delayMs));
@@ -760,9 +744,8 @@ class YouTubeMusicProvider {
 
     var winner = await _firstResolved([wave1Task, wave2Task]);
     // Final safety fallback: if audio-only TV/mobile AND MWEB all failed,
-    // reuse the already-fetched androidSdkless payload for progressive itag=18 —
-    // EXCEPT when YouTube already hit us with a VPN bot-block (skip doomed 1.3s 403).
-    if (winner == null && androidFallbackData != null && !sawBotChallenge) {
+    // reuse the already-fetched androidSdkless payload for progressive itag=18.
+    if (winner == null && androidFallbackData != null) {
       winner = await _tryExtractFromPlayerJson(
         videoId: videoId,
         label: 'android-direct',
@@ -774,14 +757,6 @@ class YouTubeMusicProvider {
       );
     }
     winnerFound = true;
-    if (winner != null) {
-      _ipBotBlockedUntil = null;
-    } else if (sawBotChallenge) {
-      _ipBotBlockedUntil = DateTime.now().add(const Duration(seconds: 90));
-      debugPrint(
-        '[MusifyYouTube] IP bot-blocked by YouTube; fast-switching to other sources for 90s (sign in to YouTube Music in Settings to bypass)',
-      );
-    }
     return winner;
   }
 
