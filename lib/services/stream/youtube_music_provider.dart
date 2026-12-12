@@ -71,7 +71,17 @@ class YouTubeMusicProvider {
         (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
     _cookiesLoaded = true;
     _failedVideos.clear();
+    _ipBotBlockedUntil = null;
   }
+
+  /// True while the user's current VPN IP is temporarily flagged by YouTube
+  /// ("Sign in to confirm you're not a bot" + 403 across all clients).
+  /// Cleared automatically after 90s or as soon as user signs in to YouTube.
+  bool get isIpBotBlocked =>
+      _ipBotBlockedUntil != null &&
+      DateTime.now().isBefore(_ipBotBlockedUntil!);
+
+  DateTime? _ipBotBlockedUntil;
 
   Future<String?> _getUserYouTubeCookies() async {
     if (_cookiesLoaded) return _userYouTubeCookies;
@@ -119,21 +129,67 @@ class YouTubeMusicProvider {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
 
-    final ytMusicHits = await _searchInnerTubeSongs(trimmed, limit: limit);
-    if (ytMusicHits.isNotEmpty) {
-      debugPrint(
-        '[MusifyYouTube] Search "$trimmed": ytMusic=${ytMusicHits.length} top=${ytMusicHits.first.sourceId}',
-      );
-      return ytMusicHits;
+    // Race YT Music InnerTube and YT Web InnerTube in parallel (3s cap) instead
+    // of cascading 5s + 5s + 4s sequentially! Prefer ytMusicHits if it returns
+    // within 250ms of webHits; otherwise return the first non-empty result.
+    final completer = Completer<List<StreamCandidate>>();
+    var remaining = 2;
+    List<StreamCandidate>? pendingWeb;
+    Timer? graceTimer;
+
+    void finish(List<StreamCandidate> hits, String tag) {
+      graceTimer?.cancel();
+      if (!completer.isCompleted) {
+        debugPrint(
+          '[MusifyYouTube] Search "$trimmed": $tag=${hits.length} top=${hits.first.sourceId}',
+        );
+        completer.complete(hits);
+      }
     }
 
-    final webHits = await _searchYouTubeWebInnerTube(trimmed, limit: limit);
-    if (webHits.isNotEmpty) {
-      debugPrint(
-        '[MusifyYouTube] Search "$trimmed": ytWeb=${webHits.length} top=${webHits.first.sourceId}',
-      );
-      return webHits;
-    }
+    _searchInnerTubeSongs(trimmed, limit: limit).then((hits) {
+      if (hits.isNotEmpty) {
+        finish(hits, 'ytMusic');
+      }
+    }).catchError((_) {}).whenComplete(() {
+      remaining--;
+      if (remaining == 0 && !completer.isCompleted) {
+        graceTimer?.cancel();
+        if (pendingWeb != null && pendingWeb!.isNotEmpty) {
+          finish(pendingWeb!, 'ytWeb');
+        } else {
+          completer.complete(const []);
+        }
+      }
+    });
+
+    _searchYouTubeWebInnerTube(trimmed, limit: limit).then((hits) {
+      if (hits.isNotEmpty && !completer.isCompleted) {
+        pendingWeb = hits;
+        if (remaining <= 1) {
+          finish(hits, 'ytWeb');
+        } else {
+          graceTimer ??= Timer(const Duration(milliseconds: 250), () {
+            if (pendingWeb != null && pendingWeb!.isNotEmpty) {
+              finish(pendingWeb!, 'ytWeb');
+            }
+          });
+        }
+      }
+    }).catchError((_) {}).whenComplete(() {
+      remaining--;
+      if (remaining == 0 && !completer.isCompleted) {
+        graceTimer?.cancel();
+        if (pendingWeb != null && pendingWeb!.isNotEmpty) {
+          finish(pendingWeb!, 'ytWeb');
+        } else {
+          completer.complete(const []);
+        }
+      }
+    });
+
+    final fastHits = await completer.future;
+    if (fastHits.isNotEmpty) return fastHits;
 
     final fallbackHits = await _searchYoutubeExplodeFallback(trimmed, limit: limit);
     debugPrint(
@@ -170,7 +226,7 @@ class YouTubeMusicProvider {
               'params': 'EgWKAoIBAWoKEAkQBRAKEAMQBA==',
             }),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 3));
 
       if (resp.statusCode != 200) {
         debugPrint('[MusifyYouTube] InnerTube music search HTTP ${resp.statusCode}');
@@ -224,7 +280,7 @@ class YouTubeMusicProvider {
               'query': '$query official audio',
             }),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 3));
 
       if (resp.statusCode != 200) {
         debugPrint('[MusifyYouTube] InnerTube web search HTTP ${resp.statusCode}');
@@ -524,6 +580,7 @@ class YouTubeMusicProvider {
     var winnerFound = false;
     bool isCancelled() => winnerFound;
     Map<String, dynamic>? androidFallbackData;
+    var sawBotChallenge = false;
 
     // Race each Wave 1 client independently so a fast androidVr/android response
     // NEVER waits 4 seconds for iOS sw.js_data!
@@ -535,8 +592,13 @@ class YouTubeMusicProvider {
           final playability = data['playabilityStatus'] as Map<String, dynamic>?;
           final status = playability?['status']?.toString() ?? '';
           if (status != 'OK') {
+            final reason = (playability?['reason'] ?? status).toString();
+            if (reason.toLowerCase().contains('not a bot') ||
+                status == 'LOGIN_REQUIRED') {
+              sawBotChallenge = true;
+            }
             debugPrint(
-              '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
+              '[MusifyYouTube] ${entry.label} unplayable for $videoId: $reason',
             );
             return null;
           }
@@ -698,8 +760,9 @@ class YouTubeMusicProvider {
 
     var winner = await _firstResolved([wave1Task, wave2Task]);
     // Final safety fallback: if audio-only TV/mobile AND MWEB all failed,
-    // reuse the already-fetched androidSdkless payload for progressive itag=18.
-    if (winner == null && androidFallbackData != null) {
+    // reuse the already-fetched androidSdkless payload for progressive itag=18 —
+    // EXCEPT when YouTube already hit us with a VPN bot-block (skip doomed 1.3s 403).
+    if (winner == null && androidFallbackData != null && !sawBotChallenge) {
       winner = await _tryExtractFromPlayerJson(
         videoId: videoId,
         label: 'android-direct',
@@ -711,6 +774,14 @@ class YouTubeMusicProvider {
       );
     }
     winnerFound = true;
+    if (winner != null) {
+      _ipBotBlockedUntil = null;
+    } else if (sawBotChallenge) {
+      _ipBotBlockedUntil = DateTime.now().add(const Duration(seconds: 90));
+      debugPrint(
+        '[MusifyYouTube] IP bot-blocked by YouTube; fast-switching to other sources for 90s (sign in to YouTube Music in Settings to bypass)',
+      );
+    }
     return winner;
   }
 
@@ -1213,6 +1284,7 @@ class _ProxyStreamEntry {
   bool downloadStarted = false;
   bool downloadDone = false;
   bool hitForbidden = false;
+  bool _disposed = false;
   http.Client? _downloadClient;
   final Completer<bool> _firstBytesCompleter = Completer<bool>();
 
@@ -1281,6 +1353,9 @@ class _ProxyStreamEntry {
         }
       } finally {
         await writeRaf.close();
+        if (_disposed) {
+          unawaited(file.delete().catchError((_) => file));
+        }
       }
     } catch (e) {
       debugPrint('[MusifyYouTube] Buffer stopped for $token: $e');
@@ -1297,16 +1372,18 @@ class _ProxyStreamEntry {
   }
 
   void disposeFile() {
+    _disposed = true;
     if (!_firstBytesCompleter.isCompleted) {
       _firstBytesCompleter.complete(false);
     }
     _downloadClient?.close();
     _downloadClient = null;
     downloadDone = true;
-    try {
-      cacheFile?.delete();
-    } catch (_) {}
+    final f = cacheFile;
     cacheFile = null;
+    if (f != null) {
+      unawaited(f.delete().catchError((_) => f));
+    }
   }
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,14 @@ class SoundCloudProvider {
   final AppStorageService _storage;
   final http.Client _http;
   String? _clientId;
+  Future<String?>? _clientIdFuture;
+
+  /// Pre-warms SoundCloud's public `client_id` in the background on startup so
+  /// the very first SoundCloud search takes ~0.4s instead of 5-7s.
+  void warmUp() {
+    if (_clientId != null && _clientId!.isNotEmpty) return;
+    unawaited(_getClientId());
+  }
 
   static const Map<String, String> _headers = {
     'User-Agent':
@@ -25,10 +34,22 @@ class SoundCloudProvider {
     'Referer': 'https://soundcloud.com/',
   };
 
-  Future<String?> _getClientId({bool forceRefresh = false}) async {
+  Future<String?> _getClientId({bool forceRefresh = false}) {
     if (!forceRefresh && _clientId != null && _clientId!.isNotEmpty) {
-      return _clientId;
+      return Future<String?>.value(_clientId);
     }
+    if (!forceRefresh && _clientIdFuture != null) {
+      return _clientIdFuture!;
+    }
+    final fut = _fetchClientIdInternal(forceRefresh: forceRefresh);
+    _clientIdFuture = fut;
+    fut.whenComplete(() {
+      if (_clientIdFuture == fut) _clientIdFuture = null;
+    });
+    return fut;
+  }
+
+  Future<String?> _fetchClientIdInternal({required bool forceRefresh}) async {
     if (!forceRefresh) {
       final cached = await _storage.getCachedSoundCloudClientId();
       if (cached != null && cached.isNotEmpty) {
@@ -40,39 +61,57 @@ class SoundCloudProvider {
     try {
       final homeResp = await _http
           .get(Uri.https('soundcloud.com', '/'), headers: _headers)
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 6));
       if (homeResp.statusCode != 200) return null;
 
       final scriptMatches = RegExp(
         r'<script[^>]+src="(https://a-v2\.sndcdn\.com/assets/[^"]+\.js)"',
       ).allMatches(homeResp.body);
 
-      final scriptUrls = scriptMatches.map((m) => m.group(1)!).toList().reversed;
-      for (final scriptUrl in scriptUrls.take(8)) {
-        try {
-          final jsResp = await _http
-              .get(Uri.parse(scriptUrl), headers: _headers)
-              .timeout(const Duration(seconds: 8));
-          if (jsResp.statusCode != 200) continue;
-
-          final idMatch = RegExp(
-            r'client_id\s*:\s*"([a-zA-Z0-9]{20,40})"',
-          ).firstMatch(jsResp.body);
-          if (idMatch != null) {
-            _clientId = idMatch.group(1);
-            if (_clientId != null) {
-              await _storage.cacheSoundCloudClientId(_clientId!);
-              return _clientId;
-            }
-          }
-        } catch (_) {
-          continue;
+      final scriptUrls = scriptMatches.map((m) => m.group(1)!).toList().reversed.toList();
+      // Scan scripts in parallel batches of 4 instead of 1-by-1 sequentially.
+      for (var offset = 0; offset < scriptUrls.length && offset < 8; offset += 4) {
+        final batch = scriptUrls.skip(offset).take(4).toList();
+        final found = await _scanScriptBatchForClientId(batch);
+        if (found != null) {
+          _clientId = found;
+          await _storage.cacheSoundCloudClientId(found);
+          return found;
         }
       }
     } catch (_) {
       return null;
     }
     return null;
+  }
+
+  Future<String?> _scanScriptBatchForClientId(List<String> urls) async {
+    final completer = Completer<String?>();
+    var remaining = urls.length;
+    if (remaining == 0) return null;
+    for (final scriptUrl in urls) {
+      () async {
+        try {
+          final jsResp = await _http
+              .get(Uri.parse(scriptUrl), headers: _headers)
+              .timeout(const Duration(seconds: 6));
+          if (jsResp.statusCode != 200) return;
+          final idMatch = RegExp(
+            r'client_id\s*:\s*"([a-zA-Z0-9]{20,40})"',
+          ).firstMatch(jsResp.body);
+          if (idMatch != null && !completer.isCompleted) {
+            completer.complete(idMatch.group(1));
+          }
+        } catch (_) {}
+      }()
+          .whenComplete(() {
+        remaining--;
+        if (remaining == 0 && !completer.isCompleted) {
+          completer.complete(null);
+        }
+      });
+    }
+    return completer.future;
   }
 
   Future<List<StreamCandidate>> searchTracks(
@@ -251,28 +290,15 @@ class SoundCloudProvider {
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
       final finalUrl = json['url']?.toString();
       if (finalUrl != null && finalUrl.startsWith('http')) {
-        if (await _verifyStreamReachable(finalUrl)) {
-          debugPrint('[MusifySoundCloud] Verified "${candidate.title}" -> $finalUrl');
-          return finalUrl;
-        }
-        debugPrint('[MusifySoundCloud] Stream URL unreachable: $finalUrl');
+        // Freshly signed CloudFront/HLS URL minted moments ago by SoundCloud's
+        // transcoding API; skip redundant 1-1.5s HTTP probe roundtrip.
+        debugPrint('[MusifySoundCloud] Resolved "${candidate.title}" -> $finalUrl');
+        return finalUrl;
       }
     } catch (e) {
       debugPrint('[MusifySoundCloud] Resolve error: $e');
       return null;
     }
     return null;
-  }
-
-  Future<bool> _verifyStreamReachable(String url) async {
-    try {
-      final req = http.Request('GET', Uri.parse(url));
-      req.headers['Range'] = 'bytes=0-1023';
-      final resp = await _http.send(req).timeout(const Duration(seconds: 4));
-      await resp.stream.drain<void>();
-      return resp.statusCode == 200 || resp.statusCode == 206;
-    } catch (_) {
-      return false;
-    }
   }
 }
