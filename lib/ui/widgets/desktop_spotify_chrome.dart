@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/artwork_color_extractor.dart';
 import '../../models/music_models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/share/musify_link_service.dart';
@@ -13,7 +14,28 @@ import 'artwork_image.dart';
 import 'source_badge.dart';
 import 'source_inspector_sheet.dart';
 
-/// Spotify Desktop top header bar:
+Color desktopOuterBg(BuildContext context) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  return isDark ? const Color(0xFF000000) : const Color(0xFFE7ECE9);
+}
+
+Color desktopPanelBg(BuildContext context) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  return isDark ? const Color(0xFF121212) : Theme.of(context).colorScheme.surface;
+}
+
+BoxDecoration desktopPanelDecoration(BuildContext context) {
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  return BoxDecoration(
+    color: desktopPanelBg(context),
+    borderRadius: BorderRadius.circular(10),
+    border: isDark
+        ? null
+        : Border.all(color: context.musifyPalette.borderSubtle),
+  );
+}
+
+/// Spotify Desktop top header bar (adapts cleanly to both Dark and Light mode):
 /// Left: Musify logo | Center: Home circle + Search pill | Right: Settings & Profile avatar.
 class DesktopTopBar extends ConsumerStatefulWidget {
   const DesktopTopBar({
@@ -61,14 +83,17 @@ class _DesktopTopBarState extends ConsumerState<DesktopTopBar> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    final palette = context.musifyPalette;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final auth = ref.watch(authSessionProvider);
     final userInitial = (auth.user?.displayName.trim().isNotEmpty ?? false)
         ? auth.user!.displayName.trim().characters.first.toUpperCase()
         : 'M';
+    final pillFill = isDark ? const Color(0xFF1F1F1F) : scheme.surface;
 
     return Container(
       height: 58,
-      color: const Color(0xFF000000),
+      color: desktopOuterBg(context),
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
@@ -88,7 +113,9 @@ class _DesktopTopBarState extends ConsumerState<DesktopTopBar> {
                     width: 34,
                     height: 34,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF141816),
+                      color: isDark
+                          ? const Color(0xFF141816)
+                          : scheme.primaryContainer,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(
@@ -101,6 +128,7 @@ class _DesktopTopBarState extends ConsumerState<DesktopTopBar> {
                   Text(
                     'Musify',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: scheme.onSurface,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.3,
                         ),
@@ -130,20 +158,20 @@ class _DesktopTopBarState extends ConsumerState<DesktopTopBar> {
                           width: 42,
                           height: 42,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF1F1F1F),
+                            color: pillFill,
                             shape: BoxShape.circle,
-                            border: widget.selectedTab == 0
-                                ? Border.all(
-                                    color: Colors.white.withValues(alpha: 0.16),
-                                  )
-                                : null,
+                            border: Border.all(
+                              color: widget.selectedTab == 0
+                                  ? scheme.onSurface.withValues(alpha: 0.20)
+                                  : palette.borderSubtle,
+                            ),
                           ),
                           child: Icon(
                             widget.selectedTab == 0
                                 ? Icons.home_rounded
                                 : Icons.home_outlined,
                             color: widget.selectedTab == 0
-                                ? Colors.white
+                                ? scheme.onSurface
                                 : scheme.onSurfaceVariant,
                             size: 22,
                           ),
@@ -158,14 +186,17 @@ class _DesktopTopBarState extends ConsumerState<DesktopTopBar> {
                           controller: _searchCtrl,
                           onSubmitted: _submitSearch,
                           onChanged: (_) => setState(() {}),
-                          style: const TextStyle(fontSize: 14),
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: scheme.onSurface,
+                          ),
                           decoration: InputDecoration(
                             hintText: l10n.t(
                               'What do you want to play?',
                               'چه آهنگی می‌خواهید پخش کنید؟',
                             ),
                             filled: true,
-                            fillColor: const Color(0xFF1F1F1F),
+                            fillColor: pillFill,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 14,
                               vertical: 0,
@@ -182,12 +213,20 @@ class _DesktopTopBarState extends ConsumerState<DesktopTopBar> {
                                 : null,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(999),
-                              borderSide: BorderSide.none,
+                              borderSide: isDark
+                                  ? BorderSide.none
+                                  : BorderSide(color: palette.borderSubtle),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(999),
+                              borderSide: isDark
+                                  ? BorderSide.none
+                                  : BorderSide(color: palette.borderSubtle),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(999),
                               borderSide: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.35),
+                                color: scheme.primary.withValues(alpha: 0.6),
                               ),
                             ),
                           ),
@@ -248,15 +287,18 @@ class _DesktopTopBarState extends ConsumerState<DesktopTopBar> {
 enum _SidebarFilter { all, playlists, artists, downloads }
 
 /// Spotify Desktop persistent left "Your Library" sidebar.
+/// Clicking playlists or artists pushes them inside the center panel!
 class DesktopLibrarySidebar extends ConsumerStatefulWidget {
   const DesktopLibrarySidebar({
     super.key,
     required this.onOpenFullLibrary,
     required this.onConnectSpotify,
+    required this.onOpenCenterPage,
   });
 
   final VoidCallback onOpenFullLibrary;
   final VoidCallback onConnectSpotify;
+  final void Function(Widget page) onOpenCenterPage;
 
   @override
   ConsumerState<DesktopLibrarySidebar> createState() =>
@@ -278,10 +320,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
     return Container(
       width: 280,
       margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF121212),
-        borderRadius: BorderRadius.circular(10),
-      ),
+      decoration: desktopPanelDecoration(context),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,6 +341,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
                     child: Text(
                       l10n.yourLibrary,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            color: scheme.onSurface,
                             fontWeight: FontWeight.w700,
                           ),
                     ),
@@ -310,6 +350,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
                 IconButton(
                   tooltip: l10n.yourLibrary,
                   visualDensity: VisualDensity.compact,
+                  color: scheme.onSurfaceVariant,
                   icon: const Icon(Icons.open_in_full_rounded, size: 17),
                   onPressed: widget.onOpenFullLibrary,
                 ),
@@ -407,21 +448,19 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
                                   ),
                                   onTap: () {
                                     if (data.likedTracks.isNotEmpty) {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) => PlaylistDetailScreen(
-                                            playlist: MusifyPlaylist(
-                                              id: 'liked_songs',
-                                              name: l10n.filterLiked,
-                                              description: '',
-                                              ownerName:
-                                                  auth.user?.displayName ?? '',
-                                              ownerId: auth.user?.id ?? '',
-                                              isOwnedByCurrentUser: true,
-                                              tracks: data.likedTracks,
-                                              trackCount:
-                                                  data.likedTracks.length,
-                                            ),
+                                      widget.onOpenCenterPage(
+                                        PlaylistDetailScreen(
+                                          playlist: MusifyPlaylist(
+                                            id: 'liked_songs',
+                                            name: l10n.filterLiked,
+                                            description: '',
+                                            ownerName:
+                                                auth.user?.displayName ?? '',
+                                            ownerId: auth.user?.id ?? '',
+                                            isOwnedByCurrentUser: true,
+                                            tracks: data.likedTracks,
+                                            trackCount:
+                                                data.likedTracks.length,
                                           ),
                                         ),
                                       );
@@ -443,14 +482,9 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
                                       borderRadius: 6,
                                       fallbackLabel: pl.name,
                                     ),
-                                    onTap: () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) =>
-                                              PlaylistDetailScreen(playlist: pl),
-                                        ),
-                                      );
-                                    },
+                                    onTap: () => widget.onOpenCenterPage(
+                                      PlaylistDetailScreen(playlist: pl),
+                                    ),
                                   ),
                                 ),
                               if (showArtists)
@@ -465,14 +499,9 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
                                       circular: true,
                                       fallbackLabel: artist.name,
                                     ),
-                                    onTap: () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) =>
-                                              ArtistDetailScreen(artist: artist),
-                                        ),
-                                      );
-                                    },
+                                    onTap: () => widget.onOpenCenterPage(
+                                      ArtistDetailScreen(artist: artist),
+                                    ),
                                   ),
                                 ),
                             ],
@@ -486,6 +515,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
   }
 
   Widget _pill(String label, _SidebarFilter target) {
+    final scheme = Theme.of(context).colorScheme;
     final selected = _filter == target;
     return InkWell(
       borderRadius: BorderRadius.circular(999),
@@ -497,7 +527,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? Colors.white : const Color(0xFF232323),
+          color: selected ? scheme.onSurface : scheme.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(999),
         ),
         child: Text(
@@ -505,7 +535,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: selected ? Colors.black : Colors.white,
+            color: selected ? scheme.surface : scheme.onSurface,
           ),
         ),
       ),
@@ -519,6 +549,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
     required Widget leading,
     required VoidCallback onTap,
   }) {
+    final scheme = Theme.of(context).colorScheme;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
@@ -537,7 +568,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Colors.white,
+                          color: scheme.onSurface,
                           fontWeight: FontWeight.w600,
                         ),
                   ),
@@ -547,7 +578,7 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          color: scheme.onSurfaceVariant,
                         ),
                   ),
                 ],
@@ -609,8 +640,8 @@ class _DesktopLibrarySidebarState extends ConsumerState<DesktopLibrarySidebar> {
 }
 
 /// Spotify Desktop right-hand "Now Playing" side panel with big cover,
-/// Download/Source actions, Lyrics Preview card, and Next in Queue.
-class DesktopNowPlayingPanel extends ConsumerWidget {
+/// dynamic artwork-colored Lyrics Preview card, and Next in Queue.
+class DesktopNowPlayingPanel extends ConsumerStatefulWidget {
   const DesktopNowPlayingPanel({
     super.key,
     required this.onOpenLyrics,
@@ -619,7 +650,32 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
   final VoidCallback onOpenLyrics;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DesktopNowPlayingPanel> createState() =>
+      _DesktopNowPlayingPanelState();
+}
+
+class _DesktopNowPlayingPanelState
+    extends ConsumerState<DesktopNowPlayingPanel> {
+  String? _loadedArtUrl;
+  Color _lyricsCardColor = ArtworkColorExtractor.defaultColor;
+
+  Future<void> _updateCardColor(String? artUrl) async {
+    _loadedArtUrl = artUrl;
+    final cached = ArtworkColorExtractor.peekCached(artUrl);
+    if (cached != null) {
+      if (mounted && _lyricsCardColor != cached) {
+        setState(() => _lyricsCardColor = cached);
+      }
+      return;
+    }
+    final extracted = await ArtworkColorExtractor.extract(artUrl);
+    if (mounted && _loadedArtUrl == artUrl && _lyricsCardColor != extracted) {
+      setState(() => _lyricsCardColor = extracted);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final activeState = ref.watch(
       playerProvider.select(
         (s) => (
@@ -642,14 +698,17 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
         (idx >= 0 && idx + 1 < queue.length) ? queue[idx + 1] : null;
     final scheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
+    final artUrl = track.artworkUrl ?? activeCand?.artworkUrl;
+    if (artUrl != _loadedArtUrl) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateCardColor(artUrl);
+      });
+    }
 
     return Container(
       width: 285,
       margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF121212),
-        borderRadius: BorderRadius.circular(10),
-      ),
+      decoration: desktopPanelDecoration(context),
       clipBehavior: Clip.antiAlias,
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -659,13 +718,14 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: scheme.onSurface,
                   fontWeight: FontWeight.w700,
                 ),
           ),
           const SizedBox(height: 14),
           Center(
             child: ArtworkImage(
-              url: track.artworkUrl ?? activeCand?.artworkUrl,
+              url: artUrl,
               size: 250,
               borderRadius: 10,
               fallbackLabel: track.title,
@@ -677,6 +737,7 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  color: scheme.onSurface,
                   fontWeight: FontWeight.w800,
                 ),
           ),
@@ -720,14 +781,16 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: 14),
-          // Lyrics Preview Card (tapping opens full-pane Spotify Desktop Lyrics)
+          // Dynamic cover-art colored Lyrics Preview Card
           InkWell(
             borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-            onTap: onOpenLyrics,
-            child: Container(
+            onTap: widget.onOpenLyrics,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 380),
+              curve: Curves.easeOutCubic,
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: const Color(0xFF0E3A63),
+                color: _lyricsCardColor,
                 borderRadius: BorderRadius.circular(AppTheme.radiusCard),
               ),
               child: Column(
@@ -757,7 +820,7 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
                       'برای باز کردن متن هماهنگ‌شده کلیک کنید',
                     ),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: const Color(0xFFB5D2EC),
+                          color: Colors.white.withValues(alpha: 0.85),
                         ),
                   ),
                 ],
@@ -769,8 +832,9 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1A),
+                color: scheme.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                border: Border.all(color: context.musifyPalette.borderSubtle),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -806,7 +870,10 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodyMedium
-                                    ?.copyWith(fontWeight: FontWeight.w600),
+                                    ?.copyWith(
+                                      color: scheme.onSurface,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                               ),
                               Text(
                                 nextTrack.artistDisplay,

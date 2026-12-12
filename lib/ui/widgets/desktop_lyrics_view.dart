@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/app_strings.dart';
+import '../../core/utils/artwork_color_extractor.dart';
 import '../../core/utils/string_normalizer.dart';
 import '../../models/music_models.dart';
 import '../../providers/app_providers.dart';
@@ -23,12 +24,29 @@ class DesktopLyricsView extends ConsumerStatefulWidget {
 
 class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView> {
   String? _loadedTrackId;
+  String? _loadedArtUrl;
+  Color _baseColor = ArtworkColorExtractor.defaultColor;
   bool _loading = true;
   TrackLyrics? _lyrics;
   int _lastActiveIndex = -1;
   bool _userScrolling = false;
   DateTime _lastManualScroll = DateTime.fromMillisecondsSinceEpoch(0);
   final List<GlobalKey> _lineKeys = [];
+
+  Future<void> _updateArtworkColor(String? artUrl) async {
+    _loadedArtUrl = artUrl;
+    final cached = ArtworkColorExtractor.peekCached(artUrl);
+    if (cached != null) {
+      if (mounted && _baseColor != cached) {
+        setState(() => _baseColor = cached);
+      }
+      return;
+    }
+    final extracted = await ArtworkColorExtractor.extract(artUrl);
+    if (mounted && _loadedArtUrl == artUrl && _baseColor != extracted) {
+      setState(() => _baseColor = extracted);
+    }
+  }
 
   Future<void> _loadForTrack(MusifyTrack track) async {
     _loadedTrackId = track.id;
@@ -89,6 +107,14 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView> {
     final lineAnimDuration =
         reduceMotion ? Duration.zero : const Duration(milliseconds: 300);
 
+    final artUrl =
+        track?.artworkUrl ?? playerState.resolvedStream?.activeCandidate.artworkUrl;
+    if (artUrl != _loadedArtUrl) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateArtworkColor(artUrl);
+      });
+    }
+
     if (track != null && _loadedTrackId != track.id) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _loadForTrack(track);
@@ -107,16 +133,19 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView> {
       });
     }
 
-    return Container(
-      decoration: const BoxDecoration(
+    final topColor = _baseColor;
+    final midColor = Color.lerp(_baseColor, Colors.black, 0.24)!;
+    final bottomColor = Color.lerp(_baseColor, Colors.black, 0.48)!;
+    final upcomingColor = Color.lerp(_baseColor, Colors.white, 0.72)!;
+
+    return AnimatedContainer(
+      duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 460),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF0E3A63),
-            Color(0xFF0B2F52),
-            Color(0xFF08233E),
-          ],
+          colors: [topColor, midColor, bottomColor],
         ),
       ),
       child: Column(
@@ -257,7 +286,7 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView> {
                                             : isPast
                                                 ? Colors.white
                                                     .withValues(alpha: 0.42)
-                                                : const Color(0xFFB5D2EC);
+                                                : upcomingColor;
 
                                         return Container(
                                           key: i < _lineKeys.length

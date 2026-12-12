@@ -42,6 +42,9 @@ class _AppShellState extends ConsumerState<AppShell>
   DateTime _lastHandledLinkAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _nowPlayingRouteOpen = false;
   bool _desktopLyricsOpen = false;
+  final GlobalKey<NavigatorState> _desktopCenterNavKey =
+      GlobalKey<NavigatorState>();
+  final ValueNotifier<int> _desktopTabNotifier = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -65,6 +68,7 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void dispose() {
     _updateCheckTimer?.cancel();
+    _desktopTabNotifier.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _linkSub?.cancel();
     super.dispose();
@@ -207,46 +211,55 @@ class _AppShellState extends ConsumerState<AppShell>
         await _openNowPlayingOnce();
         break;
       case MusifyLinkType.playlist:
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => PlaylistDetailScreen(
-              playlist: MusifyPlaylist(
-                id: link.id,
-                name: l10n.t('Shared Playlist', 'فهرست پخش اشتراک‌گذاری‌شده'),
-                description: '',
-                ownerName: 'Spotify',
-                ownerId: 'spotify',
-                isOwnedByCurrentUser: false,
-                uri: 'spotify:playlist:${link.id}',
-              ),
-            ),
+        final playlistPage = PlaylistDetailScreen(
+          playlist: MusifyPlaylist(
+            id: link.id,
+            name: l10n.t('Shared Playlist', 'فهرست پخش اشتراک‌گذاری‌شده'),
+            description: '',
+            ownerName: 'Spotify',
+            ownerId: 'spotify',
+            isOwnedByCurrentUser: false,
+            uri: 'spotify:playlist:${link.id}',
           ),
         );
+        if (MediaQuery.sizeOf(context).width >= 960) {
+          _openDesktopCenterPage(playlistPage);
+        } else {
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => playlistPage),
+          );
+        }
         break;
       case MusifyLinkType.album:
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => PlaylistDetailScreen(
-              album: MusifyAlbum(
-                id: link.id,
-                name: l10n.t('Shared Album', 'آلبوم اشتراک‌گذاری‌شده'),
-                artistName: 'Spotify',
-              ),
-            ),
+        final albumPage = PlaylistDetailScreen(
+          album: MusifyAlbum(
+            id: link.id,
+            name: l10n.t('Shared Album', 'آلبوم اشتراک‌گذاری‌شده'),
+            artistName: 'Spotify',
           ),
         );
+        if (MediaQuery.sizeOf(context).width >= 960) {
+          _openDesktopCenterPage(albumPage);
+        } else {
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => albumPage),
+          );
+        }
         break;
       case MusifyLinkType.artist:
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => ArtistDetailScreen(
-              artist: MusifyArtist(
-                id: link.id,
-                name: l10n.t('Artist', 'هنرمند'),
-              ),
-            ),
+        final artistPage = ArtistDetailScreen(
+          artist: MusifyArtist(
+            id: link.id,
+            name: l10n.t('Artist', 'هنرمند'),
           ),
         );
+        if (MediaQuery.sizeOf(context).width >= 960) {
+          _openDesktopCenterPage(artistPage);
+        } else {
+          await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => artistPage),
+          );
+        }
         break;
     }
   }
@@ -256,6 +269,21 @@ class _AppShellState extends ConsumerState<AppShell>
       _selectedIndex = index;
       _visitedTabs.add(index);
     });
+    _desktopTabNotifier.value = index;
+    _desktopCenterNavKey.currentState?.popUntil((r) => r.isFirst);
+  }
+
+  void _openDesktopCenterPage(Widget page) {
+    if (_desktopLyricsOpen) {
+      setState(() => _desktopLyricsOpen = false);
+    }
+    final nav = _desktopCenterNavKey.currentState;
+    if (nav != null) {
+      nav.popUntil((r) => r.isFirst);
+      nav.push(MaterialPageRoute<void>(builder: (_) => page));
+    } else {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    }
   }
 
   @override
@@ -365,11 +393,65 @@ class _AppShellState extends ConsumerState<AppShell>
         Widget body;
         if (isFullDesktop) {
           // Pure Spotify Desktop 4-zone layout (NO NavigationRail):
-          // Top search bar | Left Your Library | Center Home/Search/Settings/Lyrics | Right Now Playing | Bottom player bar.
-          final showRightPanel =
-              hasActiveTrack && !_desktopLyricsOpen && width >= 1180;
+          // Top search bar | Left Your Library | Center nested Navigator | Right Now Playing | Smooth Lyrics overlay | Bottom player bar.
+          final showRightPanel = hasActiveTrack && width >= 1180;
+          final lyricsAnimDuration =
+              reduceMotion ? Duration.zero : const Duration(milliseconds: 300);
+          final lyricsReverseDuration =
+              reduceMotion ? Duration.zero : const Duration(milliseconds: 260);
+
+          final nestedCenterContent = Navigator(
+            key: _desktopCenterNavKey,
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => ValueListenableBuilder<int>(
+                valueListenable: _desktopTabNotifier,
+                builder: (context, activeTab, _) {
+                  final desktopPages = [
+                    HomeScreen(
+                      onNavigateToSearch: () => _goTo(1),
+                      onNavigateToSettings: () => _goTo(3),
+                    ),
+                    if (_visitedTabs.contains(1))
+                      const SearchScreen()
+                    else
+                      const SizedBox.shrink(),
+                    if (_visitedTabs.contains(2))
+                      LibraryScreen(onConnectSpotify: () => _goTo(0))
+                    else
+                      const SizedBox.shrink(),
+                    if (_visitedTabs.contains(3))
+                      const SettingsScreen()
+                    else
+                      const SizedBox.shrink(),
+                  ];
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: List.generate(desktopPages.length, (i) {
+                      final isSelected = i == activeTab;
+                      return ExcludeSemantics(
+                        excluding: !isSelected,
+                        child: IgnorePointer(
+                          ignoring: !isSelected,
+                          child: AnimatedOpacity(
+                            duration: tabDuration,
+                            curve: Curves.easeOutCubic,
+                            opacity: isSelected ? 1.0 : 0.0,
+                            child: TickerMode(
+                              enabled: isSelected,
+                              child: desktopPages[i],
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  );
+                },
+              ),
+            ),
+          );
+
           body = ColoredBox(
-            color: const Color(0xFF000000),
+            color: desktopOuterBg(context),
             child: Column(
               children: [
                 DesktopTopBar(
@@ -384,47 +466,79 @@ class _AppShellState extends ConsumerState<AppShell>
                   },
                 ),
                 Expanded(
-                  child: Row(
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      if (!_desktopLyricsOpen)
-                        DesktopLibrarySidebar(
-                          onOpenFullLibrary: () {
-                            setState(() => _desktopLyricsOpen = false);
-                            _goTo(2);
-                          },
-                          onConnectSpotify: () {
-                            setState(() => _desktopLyricsOpen = false);
-                            _goTo(0);
-                          },
-                        ),
-                      Expanded(
-                        child: Container(
-                          margin: EdgeInsets.fromLTRB(
-                            _desktopLyricsOpen ? 8 : 0,
-                            0,
-                            showRightPanel ? 0 : 8,
-                            8,
+                      Row(
+                        children: [
+                          DesktopLibrarySidebar(
+                            onOpenFullLibrary: () {
+                              setState(() => _desktopLyricsOpen = false);
+                              _goTo(2);
+                            },
+                            onConnectSpotify: () {
+                              setState(() => _desktopLyricsOpen = false);
+                              _goTo(0);
+                            },
+                            onOpenCenterPage: _openDesktopCenterPage,
                           ),
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF121212),
-                            borderRadius: BorderRadius.circular(10),
+                          Expanded(
+                            child: Container(
+                              margin: EdgeInsets.fromLTRB(
+                                0,
+                                0,
+                                showRightPanel ? 0 : 8,
+                                8,
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              decoration: desktopPanelDecoration(context),
+                              child: nestedCenterContent,
+                            ),
                           ),
-                          child: _desktopLyricsOpen
-                              ? DesktopLyricsView(
-                                  onClose: () => setState(
-                                    () => _desktopLyricsOpen = false,
-                                  ),
-                                )
-                              : content,
-                        ),
+                          if (showRightPanel)
+                            DesktopNowPlayingPanel(
+                              onOpenLyrics: () => setState(
+                                () => _desktopLyricsOpen = true,
+                              ),
+                            ),
+                        ],
                       ),
-                      if (showRightPanel)
-                        DesktopNowPlayingPanel(
-                          onOpenLyrics: () => setState(
-                            () => _desktopLyricsOpen = true,
-                          ),
-                        ),
+                      AnimatedSwitcher(
+                        duration: lyricsAnimDuration,
+                        reverseDuration: lyricsReverseDuration,
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          final slide = Tween<Offset>(
+                            begin: const Offset(0, 0.05),
+                            end: Offset.zero,
+                          ).animate(animation);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: slide,
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: _desktopLyricsOpen
+                            ? Padding(
+                                key: const ValueKey('desktop_lyrics_overlay'),
+                                padding:
+                                    const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: DesktopLyricsView(
+                                    onClose: () => setState(
+                                      () => _desktopLyricsOpen = false,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink(
+                                key: ValueKey('desktop_lyrics_closed'),
+                              ),
+                      ),
                     ],
                   ),
                 ),
