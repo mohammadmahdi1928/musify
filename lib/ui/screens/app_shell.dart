@@ -10,6 +10,8 @@ import '../../providers/app_providers.dart';
 import '../../services/network/ip_region_service.dart';
 import '../../services/share/musify_link_service.dart';
 import '../../services/update/app_update_service.dart';
+import '../widgets/desktop_lyrics_view.dart';
+import '../widgets/desktop_spotify_chrome.dart';
 import '../widgets/mini_player_bar.dart';
 import '../widgets/update_dialog.dart';
 import 'artist_detail_screen.dart';
@@ -39,6 +41,7 @@ class _AppShellState extends ConsumerState<AppShell>
   String? _lastHandledLinkKey;
   DateTime _lastHandledLinkAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _nowPlayingRouteOpen = false;
+  bool _desktopLyricsOpen = false;
 
   @override
   void initState() {
@@ -288,6 +291,7 @@ class _AppShellState extends ConsumerState<AppShell>
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final isTabletOrDesktop = width >= 640;
+        final isFullDesktop = width >= 960;
         final isExtendedDesktop = width >= 1024;
 
         final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -336,10 +340,19 @@ class _AppShellState extends ConsumerState<AppShell>
             ),
             child: hasActiveTrack
                 ? (isWideLayout
-                    ? const SafeArea(
-                        key: ValueKey('mini_wide'),
+                    ? SafeArea(
+                        key: const ValueKey('mini_wide'),
                         top: false,
-                        child: MiniPlayerBar(isWideLayout: true),
+                        child: MiniPlayerBar(
+                          isWideLayout: true,
+                          isLyricsOpen: _desktopLyricsOpen,
+                          onToggleLyrics: isFullDesktop
+                              ? () => setState(
+                                    () =>
+                                        _desktopLyricsOpen = !_desktopLyricsOpen,
+                                  )
+                              : null,
+                        ),
                       )
                     : const MiniPlayerBar(
                         key: ValueKey('mini_compact'),
@@ -350,7 +363,76 @@ class _AppShellState extends ConsumerState<AppShell>
         }
 
         Widget body;
-        if (isTabletOrDesktop) {
+        if (isFullDesktop) {
+          // Pure Spotify Desktop 4-zone layout (NO NavigationRail):
+          // Top search bar | Left Your Library | Center Home/Search/Settings/Lyrics | Right Now Playing | Bottom player bar.
+          final showRightPanel =
+              hasActiveTrack && !_desktopLyricsOpen && width >= 1180;
+          body = ColoredBox(
+            color: const Color(0xFF000000),
+            child: Column(
+              children: [
+                DesktopTopBar(
+                  selectedTab: _selectedIndex,
+                  onGoHome: () => _goTo(0),
+                  onGoSearch: () => _goTo(1),
+                  onGoSettings: () => _goTo(3),
+                  onCloseLyrics: () {
+                    if (_desktopLyricsOpen) {
+                      setState(() => _desktopLyricsOpen = false);
+                    }
+                  },
+                ),
+                Expanded(
+                  child: Row(
+                    children: [
+                      if (!_desktopLyricsOpen)
+                        DesktopLibrarySidebar(
+                          onOpenFullLibrary: () {
+                            setState(() => _desktopLyricsOpen = false);
+                            _goTo(2);
+                          },
+                          onConnectSpotify: () {
+                            setState(() => _desktopLyricsOpen = false);
+                            _goTo(0);
+                          },
+                        ),
+                      Expanded(
+                        child: Container(
+                          margin: EdgeInsets.fromLTRB(
+                            _desktopLyricsOpen ? 8 : 0,
+                            0,
+                            showRightPanel ? 0 : 8,
+                            8,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF121212),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: _desktopLyricsOpen
+                              ? DesktopLyricsView(
+                                  onClose: () => setState(
+                                    () => _desktopLyricsOpen = false,
+                                  ),
+                                )
+                              : content,
+                        ),
+                      ),
+                      if (showRightPanel)
+                        DesktopNowPlayingPanel(
+                          onOpenLyrics: () => setState(
+                            () => _desktopLyricsOpen = true,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                animatedMiniPlayer(isWideLayout: true),
+              ],
+            ),
+          );
+        } else if (isTabletOrDesktop) {
           final scheme = Theme.of(context).colorScheme;
           body = Column(
             children: [

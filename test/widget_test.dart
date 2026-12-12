@@ -6,6 +6,7 @@ import 'package:musify/models/music_models.dart';
 import 'package:musify/models/stream_source.dart';
 import 'package:musify/providers/app_providers.dart';
 import 'package:musify/services/audio/audio_player_controller.dart';
+import 'package:musify/ui/widgets/desktop_spotify_chrome.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestAuthNotifier extends AuthSessionNotifier {
@@ -162,8 +163,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.text('Mahdi'), findsOneWidget);
+    expect(find.byType(DesktopTopBar), findsOneWidget);
+    expect(find.byType(DesktopLibrarySidebar), findsOneWidget);
+    expect(find.text('Mahdi'), findsWidgets);
     expect(find.text('Daily Mix 1'), findsWidgets);
     expect(find.text('Midnight City'), findsOneWidget);
   });

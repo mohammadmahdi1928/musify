@@ -16,9 +16,13 @@ class MiniPlayerBar extends ConsumerStatefulWidget {
   const MiniPlayerBar({
     super.key,
     required this.isWideLayout,
+    this.isLyricsOpen = false,
+    this.onToggleLyrics,
   });
 
   final bool isWideLayout;
+  final bool isLyricsOpen;
+  final VoidCallback? onToggleLyrics;
 
   @override
   ConsumerState<MiniPlayerBar> createState() => _MiniPlayerBarState();
@@ -314,8 +318,12 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                   IconButton(
                     tooltip: context.l10n.lyrics,
                     iconSize: 20,
+                    color: widget.isLyricsOpen
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
                     icon: const Icon(Icons.lyrics_outlined),
-                    onPressed: () => showLyricsSheet(context),
+                    onPressed: widget.onToggleLyrics ??
+                        () => showLyricsSheet(context),
                   ),
                   IconButton(
                     tooltip: context.l10n.t('Now Playing', 'در حال پخش'),
