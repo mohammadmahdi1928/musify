@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../models/music_models.dart';
 import '../../providers/app_providers.dart';
+import '../../services/network/ip_region_service.dart';
 import '../../services/share/musify_link_service.dart';
 import '../widgets/mini_player_bar.dart';
 import 'artist_detail_screen.dart';
@@ -24,21 +25,49 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   int _selectedIndex = 0;
   final Set<int> _visitedTabs = {0};
   StreamSubscription<ParsedMusifyLink>? _linkSub;
+  bool _isIranIp = false;
+  bool _vpnBannerDismissed = false;
+  bool _checkingIp = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initDeepLinks();
+    unawaited(_checkIpRegion());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _linkSub?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkIpRegion(resetDismissIfChanged: false));
+    }
+  }
+
+  Future<void> _checkIpRegion({bool resetDismissIfChanged = false}) async {
+    if (_checkingIp) return;
+    if (mounted) setState(() => _checkingIp = true);
+    final isIran = await IpRegionService.instance.isIranIp();
+    if (!mounted) return;
+    setState(() {
+      _checkingIp = false;
+      _isIranIp = isIran;
+      if (!isIran || resetDismissIfChanged) {
+        _vpnBannerDismissed = false;
+      }
+    });
   }
 
   Future<void> _initDeepLinks() async {
@@ -302,6 +331,20 @@ class _AppShellState extends ConsumerState<AppShell> {
           );
         }
 
+        final showVpnBanner = _isIranIp && !_vpnBannerDismissed;
+        final vpnBanner = AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: showVpnBanner
+              ? _IranVpnBanner(
+                  checking: _checkingIp,
+                  isPersianLocale: l10n.isPersian,
+                  onRefresh: () => _checkIpRegion(resetDismissIfChanged: true),
+                  onDismiss: () => setState(() => _vpnBannerDismissed = true),
+                )
+              : const SizedBox.shrink(),
+        );
+
         return CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.space): () {
@@ -313,7 +356,12 @@ class _AppShellState extends ConsumerState<AppShell> {
             },
           },
           child: Scaffold(
-            body: body,
+            body: Column(
+              children: [
+                vpnBanner,
+                Expanded(child: body),
+              ],
+            ),
             bottomNavigationBar: isTabletOrDesktop
                 ? null
                 : NavigationBar(
@@ -332,6 +380,97 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
         );
       },
+    );
+  }
+}
+
+class _IranVpnBanner extends StatelessWidget {
+  const _IranVpnBanner({
+    required this.checking,
+    required this.isPersianLocale,
+    required this.onRefresh,
+    required this.onDismiss,
+  });
+
+  final bool checking;
+  final bool isPersianLocale;
+  final VoidCallback onRefresh;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const persianMsg = 'لطفاً وی‌پی‌ان (VPN) خود را روشن کنید';
+    const englishMsg = 'Please turn on your VPN';
+
+    return Material(
+      color: scheme.errorContainer,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.vpn_lock_rounded,
+                size: 20,
+                color: scheme.onErrorContainer,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      isPersianLocale ? persianMsg : englishMsg,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: scheme.onErrorContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    Text(
+                      isPersianLocale ? englishMsg : persianMsg,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onErrorContainer.withValues(alpha: 0.88),
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: isPersianLocale ? 'بررسی مجدد' : 'Check again',
+                visualDensity: VisualDensity.compact,
+                onPressed: checking ? null : onRefresh,
+                icon: checking
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: scheme.onErrorContainer,
+                        ),
+                      )
+                    : Icon(
+                        Icons.refresh_rounded,
+                        size: 20,
+                        color: scheme.onErrorContainer,
+                      ),
+              ),
+              IconButton(
+                tooltip: isPersianLocale ? 'بستن' : 'Dismiss',
+                visualDensity: VisualDensity.compact,
+                onPressed: onDismiss,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: scheme.onErrorContainer,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
