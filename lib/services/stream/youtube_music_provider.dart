@@ -430,9 +430,18 @@ class YouTubeMusicProvider {
   }
 
   Future<String?> resolveAudioStreamUrl(String videoId) async {
+    final existingLocalUrl = _proxy?.getExistingUrlForVideo(videoId);
+    if (existingLocalUrl != null) {
+      _failedVideos.remove(videoId);
+      debugPrint(
+        '[MusifyYouTube] Reusing buffered local stream for $videoId',
+      );
+      return existingLocalUrl;
+    }
+
     final failedAt = _failedVideos[videoId];
     if (failedAt != null &&
-        DateTime.now().difference(failedAt) < const Duration(minutes: 2)) {
+        DateTime.now().difference(failedAt) < const Duration(seconds: 25)) {
       return null;
     }
 
@@ -1023,6 +1032,7 @@ class YouTubeMusicProvider {
         if (isCancelled?.call() == true) return null;
         final proxy = _proxy ??= _LocalYouTubeProxy();
         final proxyUrl = await proxy.registerDirectUrl(
+          videoId: videoId,
           url: finalUri,
           totalBytes: cand.totalBytes,
           ext: cand.isMp4 ? 'm4a' : 'webm',
@@ -1177,6 +1187,7 @@ class YouTubeMusicProvider {
 
 class _ProxyStreamEntry {
   _ProxyStreamEntry({
+    this.videoId,
     required this.streamUrl,
     required this.totalBytes,
     required this.ext,
@@ -1184,6 +1195,7 @@ class _ProxyStreamEntry {
     required this.userAgent,
   });
 
+  final String? videoId;
   final Uri streamUrl;
   final int totalBytes;
   final String ext;
@@ -1297,7 +1309,36 @@ class _LocalYouTubeProxy {
     unawaited(_serveLoop(_server!));
   }
 
+  String? getExistingUrlForVideo(String videoId) {
+    if (_server == null || _port == null) return null;
+    String? matchedToken;
+    _ProxyStreamEntry? matchedEntry;
+    for (final kv in _entries.entries) {
+      final entry = kv.value;
+      if (entry.videoId != videoId) continue;
+      final file = entry.cacheFile;
+      if (file == null || !file.existsSync() || entry.downloadedBytes <= 0) {
+        continue;
+      }
+      // Reuse if still actively downloading OR if download completed with full audio.
+      final completeEnough = !entry.downloadDone ||
+          entry.totalBytes <= 0 ||
+          entry.downloadedBytes >= (entry.totalBytes * 0.95).round();
+      if (completeEnough) {
+        matchedToken = kv.key;
+        matchedEntry = entry;
+        break;
+      }
+    }
+    if (matchedToken == null || matchedEntry == null) return null;
+    // Refresh LRU order so recently replayed tracks stay warm.
+    _entries.remove(matchedToken);
+    _entries[matchedToken] = matchedEntry;
+    return 'http://127.0.0.1:$_port/stream?token=$matchedToken';
+  }
+
   Future<String?> registerDirectUrl({
+    String? videoId,
     required Uri url,
     required int totalBytes,
     required String ext,
@@ -1307,6 +1348,7 @@ class _LocalYouTubeProxy {
     await _ensureStarted();
     final token = 'yt_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
     final entry = _ProxyStreamEntry(
+      videoId: videoId,
       streamUrl: url,
       totalBytes: totalBytes,
       ext: ext,
