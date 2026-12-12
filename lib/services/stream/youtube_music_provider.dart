@@ -647,16 +647,40 @@ class YouTubeMusicProvider {
           }
           if (isCancelled()) return null;
           try {
-            final data = await _fetchPlayerJson(
+            // Always try anonymous first! Signed-in browser cookies on MWEB/TV
+            // force YouTube into GVS PoToken-required mode -> googlevideo 403.
+            // Only attach user cookies if anonymous returns LOGIN_REQUIRED.
+            var data = await _fetchPlayerJson(
               videoId,
               entry.client,
               watchPage: watchPage,
               stsOverride: effectiveSts,
+              useUserCookies: false,
             );
             if (data == null || isCancelled()) return null;
-            final playability =
+            var playability =
                 data['playabilityStatus'] as Map<String, dynamic>?;
-            final status = playability?['status']?.toString() ?? '';
+            var status = playability?['status']?.toString() ?? '';
+            if (status == 'LOGIN_REQUIRED' &&
+                entry.client != YoutubeApiClient.tv) {
+              final hasCookies = (await _getUserYouTubeCookies()) != null;
+              if (hasCookies && !isCancelled()) {
+                debugPrint(
+                  '[MusifyYouTube] ${entry.label} got LOGIN_REQUIRED anonymously; retrying with user YouTube cookies',
+                );
+                data = await _fetchPlayerJson(
+                  videoId,
+                  entry.client,
+                  watchPage: watchPage,
+                  stsOverride: effectiveSts,
+                  useUserCookies: true,
+                );
+                if (data == null || isCancelled()) return null;
+                playability =
+                    data['playabilityStatus'] as Map<String, dynamic>?;
+                status = playability?['status']?.toString() ?? '';
+              }
+            }
             if (status != 'OK') {
               debugPrint(
                 '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
@@ -836,6 +860,7 @@ class YouTubeMusicProvider {
     String? stsOverride,
     String? visitorIdOverride,
     String? cookieOverride,
+    bool useUserCookies = false,
   }) async {
     final baseContext =
         Map<String, dynamic>.from(client.payload['context'] as Map);
@@ -871,16 +896,15 @@ class YouTubeMusicProvider {
         ytCfg?['INNERTUBE_CONTEXT']?['client']?['visitorData']?.toString();
     var cookieHeader = cookieOverride ?? watchPage?.cookieString;
 
-    // Attach optional signed-in YouTube cookies + SAPISIDHASH on Web/MWeb/TV
-    // clients to bypass VPN IP "Sign in to confirm you're not a bot" / 403.
+    // Attach optional signed-in YouTube cookies + SAPISIDHASH ONLY when
+    // explicitly requested (after anonymous hit LOGIN_REQUIRED) and NEVER on
+    // TVHTML5 (browser cookies on TVHTML5 always trigger googlevideo HTTP 403).
     String? sapisidAuth;
     final isCookieFriendlyClient = clientName == 'WEB' ||
         clientName == 'MWEB' ||
         clientName == 'WEB_REMIX' ||
-        clientName == 'TVHTML5' ||
-        clientName == 'TVHTML5_SIMPLY_EMBEDDED_PLAYER' ||
         clientName == 'WEB_SAFARI';
-    if (isCookieFriendlyClient) {
+    if (useUserCookies && isCookieFriendlyClient) {
       final userCookies = await _getUserYouTubeCookies();
       if (userCookies != null && userCookies.isNotEmpty) {
         sapisidAuth = buildSapisidHash(userCookies);
