@@ -29,6 +29,9 @@ Musify lets you browse your real Spotify library, playlists, liked songs, artist
 
 ## User Guide (How to Use Musify)
 
+> [!NOTE]
+> **Regional Notice (Iran & restricted regions):** Because Spotify and several audio providers are geo-restricted or filtered in Iran, users in Iran need an active **VPN** to sign in to Spotify and stream tracks reliably.
+
 ### 1. Download & Install (Android)
 1. Go to the [Latest Release](https://github.com/mohammadmahdi1928/musify/releases/latest) page.
 2. Download the `.apk` file (package ID: `ir.mmdmti.musify`).
