@@ -443,24 +443,12 @@ class _NetworkStatusBanner extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      isPersianLocale ? persianMsg : englishMsg,
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                            color: fgColor,
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    Text(
-                      isPersianLocale ? englishMsg : persianMsg,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: fgColor.withValues(alpha: 0.88),
-                          ),
-                    ),
-                  ],
+                child: Text(
+                  isPersianLocale ? persianMsg : englishMsg,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: fgColor,
+                        fontWeight: FontWeight.w600,
+                      ),
                 ),
               ),
               IconButton(
