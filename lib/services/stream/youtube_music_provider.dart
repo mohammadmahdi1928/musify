@@ -28,7 +28,14 @@ class YouTubeMusicProvider {
               : null,
         ) {
     if (enableJsSolver && WebViewEJSSolver.isSupportedPlatform) {
-      WebViewEJSSolver.instance.warmUp();
+      final diskMeta = WebViewEJSSolver.loadDiskCachedPlayerMeta();
+      if (diskMeta != null) {
+        _cachedPlayer = diskMeta;
+        WebViewEJSSolver.instance.warmUp();
+        unawaited(WebViewEJSSolver.instance.prewarmPlayer(diskMeta.playerUrl));
+      } else {
+        WebViewEJSSolver.instance.warmUp();
+      }
       unawaited(_warmUpPlayerScript());
     }
   }
@@ -43,7 +50,8 @@ class YouTubeMusicProvider {
           pagePlayer.isNotEmpty &&
           pageSts != null &&
           pageSts.isNotEmpty) {
-        _cachedPlayer ??= (playerUrl: pagePlayer, sts: pageSts);
+        _cachedPlayer = (playerUrl: pagePlayer, sts: pageSts);
+        WebViewEJSSolver.saveDiskCachedPlayerMeta(pagePlayer, pageSts);
         await WebViewEJSSolver.instance.prewarmPlayer(pagePlayer);
       }
     } catch (e) {
@@ -517,36 +525,25 @@ class YouTubeMusicProvider {
     bool isCancelled() => winnerFound;
     Map<String, dynamic>? androidFallbackData;
 
+    // Race each Wave 1 client independently so a fast androidVr/android response
+    // NEVER waits 4 seconds for iOS sw.js_data!
     final wave1Task = () async {
-      final payloads = await Future.wait(
-        wave1Clients.map(
-          (entry) => _fetchPlayerJson(videoId, entry.client)
-              .then<Map<String, dynamic>?>((d) => d)
-              .catchError((Object e) {
-            debugPrint('[MusifyYouTube] ${entry.label} failed for $videoId: $e');
+      final tasks = wave1Clients.map((entry) async {
+        try {
+          final data = await _fetchPlayerJson(videoId, entry.client);
+          if (data == null || isCancelled()) return null;
+          final playability = data['playabilityStatus'] as Map<String, dynamic>?;
+          final status = playability?['status']?.toString() ?? '';
+          if (status != 'OK') {
+            debugPrint(
+              '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
+            );
             return null;
-          }),
-        ),
-      );
-      if (isCancelled()) return null;
-      final probes = <Future<String?>>[];
-      for (var i = 0; i < wave1Clients.length; i++) {
-        final entry = wave1Clients[i];
-        final data = payloads[i];
-        if (data == null) continue;
-        final playability = data['playabilityStatus'] as Map<String, dynamic>?;
-        final status = playability?['status']?.toString() ?? '';
-        if (status != 'OK') {
-          debugPrint(
-            '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
-          );
-          continue;
-        }
-        if (entry.label == 'android-direct') {
-          androidFallbackData = data;
-        }
-        probes.add(
-          _tryExtractFromPlayerJson(
+          }
+          if (entry.label == 'android-direct') {
+            androidFallbackData = data;
+          }
+          return await _tryExtractFromPlayerJson(
             videoId: videoId,
             label: entry.label,
             data: data,
@@ -554,10 +551,13 @@ class YouTubeMusicProvider {
             userAgent: entry.userAgent,
             isCancelled: isCancelled,
             audioOnly: true,
-          ),
-        );
-      }
-      return _firstResolved(probes);
+          );
+        } catch (e) {
+          debugPrint('[MusifyYouTube] ${entry.label} failed for $videoId: $e');
+          return null;
+        }
+      }).toList();
+      return _firstResolved(tasks);
     }();
 
     final wave2Task = () async {
@@ -572,62 +572,71 @@ class YouTubeMusicProvider {
       if (isCancelled()) return null;
 
       // Reuse already-preprocessed playerUrl + STS with FRESH WatchPage cookies/visitorData
-      // so EJS runs in ~300ms instead of re-downloading/parsing 3MB player.js every song.
+      // so EJS runs in ~200-300ms instead of re-downloading/parsing 3MB player.js every song.
       final cached = _cachedPlayer;
       final effectivePlayerUrl = cached?.playerUrl ?? watchPage.sourceUrl;
       final effectiveSts = cached?.sts;
 
-      final payloads = await Future.wait(
-        wave2Clients.map(
-          (entry) => _fetchPlayerJson(
-            videoId,
-            entry.client,
-            watchPage: watchPage,
-            stsOverride: effectiveSts,
-          ).catchError((Object e) {
-            debugPrint('[MusifyYouTube] ${entry.label} failed for $videoId: $e');
-            return null;
-          }),
-        ),
-      );
-      if (isCancelled()) return null;
-
+      // Race Wave 2 clients independently instead of blocking on Future.wait;
+      // give TV audio-only a tiny 350ms head-start before launching MWEB/Safari.
+      final wave2Races = <Future<String?>>[];
       for (var i = 0; i < wave2Clients.length; i++) {
-        if (isCancelled()) return null;
         final entry = wave2Clients[i];
-        final data = payloads[i];
-        if (data == null) continue;
-        final playability = data['playabilityStatus'] as Map<String, dynamic>?;
-        final status = playability?['status']?.toString() ?? '';
-        if (status != 'OK') {
-          debugPrint(
-            '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
-          );
-          continue;
-        }
-        final resolved = await _tryExtractFromPlayerJson(
-          videoId: videoId,
-          label: entry.label,
-          data: data,
-          playerUrl: effectivePlayerUrl,
-          userAgent: entry.userAgent,
-          isCancelled: isCancelled,
-          audioOnly: entry.audioOnlyFirst,
-        );
-        if (resolved != null) {
-          if (cached == null) {
-            final pageSts = watchPage.ytCfg['STS']?.toString();
-            final pagePlayer = watchPage.sourceUrl;
-            if (pagePlayer != null &&
-                pagePlayer.isNotEmpty &&
-                pageSts != null &&
-                pageSts.isNotEmpty) {
-              _cachedPlayer = (playerUrl: pagePlayer, sts: pageSts);
-            }
+        final delayMs = i == 0 ? 0 : 350;
+        wave2Races.add(() async {
+          if (delayMs > 0) {
+            await Future<void>.delayed(Duration(milliseconds: delayMs));
           }
-          return resolved;
-        }
+          if (isCancelled()) return null;
+          try {
+            final data = await _fetchPlayerJson(
+              videoId,
+              entry.client,
+              watchPage: watchPage,
+              stsOverride: effectiveSts,
+            );
+            if (data == null || isCancelled()) return null;
+            final playability =
+                data['playabilityStatus'] as Map<String, dynamic>?;
+            final status = playability?['status']?.toString() ?? '';
+            if (status != 'OK') {
+              debugPrint(
+                '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
+              );
+              return null;
+            }
+            final resolved = await _tryExtractFromPlayerJson(
+              videoId: videoId,
+              label: entry.label,
+              data: data,
+              playerUrl: effectivePlayerUrl,
+              userAgent: entry.userAgent,
+              isCancelled: isCancelled,
+              audioOnly: entry.audioOnlyFirst,
+            );
+            if (resolved != null && cached == null) {
+              final pageSts = watchPage!.ytCfg['STS']?.toString();
+              final pagePlayer = watchPage.sourceUrl;
+              if (pagePlayer != null &&
+                  pagePlayer.isNotEmpty &&
+                  pageSts != null &&
+                  pageSts.isNotEmpty) {
+                _cachedPlayer = (playerUrl: pagePlayer, sts: pageSts);
+                WebViewEJSSolver.saveDiskCachedPlayerMeta(pagePlayer, pageSts);
+              }
+            }
+            return resolved;
+          } catch (e) {
+            debugPrint(
+              '[MusifyYouTube] ${entry.label} failed for $videoId: $e',
+            );
+            return null;
+          }
+        }());
       }
+
+      final fastHit = await _firstResolved(wave2Races);
+      if (fastHit != null) return fastHit;
 
       // If cached STS/player failed, retry TV (audio-only) then MWEB with native STS.
       final nativeSts = watchPage.ytCfg['STS']?.toString();
@@ -673,6 +682,10 @@ class YouTubeMusicProvider {
               );
               if (retryHit != null) {
                 _cachedPlayer = (playerUrl: nativePlayer, sts: nativeSts);
+                WebViewEJSSolver.saveDiskCachedPlayerMeta(
+                  nativePlayer,
+                  nativeSts,
+                );
                 return retryHit;
               }
             }
@@ -1012,40 +1025,57 @@ class YouTubeMusicProvider {
         }
       }
 
-      // For progressive muxed streams (e.g. mweb itag=18, even when contentLength > 0)
-      // or streams without contentLength, NEVER append ?range= (googlevideo CDN returns
-      // HTTP 403 on ?range= for progressive itag=18!). Register directly on the proxy,
-      // which sends a clean plain GET and validates HTTP 200 + bytes in 1 roundtrip.
-      var playable = true;
-      var forbidden = false;
-      if (!cand.isMuxed && cand.totalBytes > 0) {
-        final check = await _verifyUrlPlayable(
+      // Single-roundtrip fast start: register directly on the local proxy (which
+      // opens the real stream GET and validates HTTP 200/206 + first 32KB in ONE
+      // roundtrip), running an optional mid-file probe in parallel ONLY for large
+      // adaptive streams so we catch mid-stream 403s without adding a second RTT.
+      if (isCancelled?.call() == true) return null;
+      final proxy = _proxy ??= _LocalYouTubeProxy();
+      Future<({bool ok, bool forbidden})>? midCheckFuture;
+      if (!cand.isMuxed && cand.totalBytes > 800000) {
+        final midStart =
+            cand.totalBytes > 2400000 ? cand.totalBytes ~/ 2 : 700000;
+        final midEnd = midStart + 4095 < cand.totalBytes - 1
+            ? midStart + 4095
+            : cand.totalBytes - 1;
+        midCheckFuture = _probeUrlRange(
           finalUri,
-          totalBytes: cand.totalBytes,
+          midStart,
+          midEnd,
           userAgent: userAgent,
           tag: cand.itag,
         );
-        playable = check.ok;
-        forbidden = check.forbidden;
       }
-      if (playable) {
-        if (isCancelled?.call() == true) return null;
-        final proxy = _proxy ??= _LocalYouTubeProxy();
-        final proxyUrl = await proxy.registerDirectUrl(
-          videoId: videoId,
-          url: finalUri,
-          totalBytes: cand.totalBytes,
-          ext: cand.isMp4 ? 'm4a' : 'webm',
-          mimeType: cand.isMp4 ? 'audio/mp4' : 'audio/webm',
-          userAgent: userAgent,
+
+      final reg = await proxy.registerDirectUrl(
+        videoId: videoId,
+        url: finalUri,
+        totalBytes: cand.totalBytes,
+        ext: cand.isMp4 ? 'm4a' : 'webm',
+        mimeType: cand.isMp4 ? 'audio/mp4' : 'audio/webm',
+        userAgent: userAgent,
+      );
+
+      var midForbidden = false;
+      var midOk = true;
+      if (reg.url != null && midCheckFuture != null) {
+        final mid = await midCheckFuture;
+        midOk = mid.ok;
+        midForbidden = mid.forbidden;
+      }
+
+      if (reg.url != null && midOk) {
+        debugPrint(
+          '[MusifyYouTube] Verified FULL direct stream $videoId via $label itag=${cand.itag}',
         );
-        if (proxyUrl != null) {
-          debugPrint(
-            '[MusifyYouTube] Verified FULL direct stream $videoId via $label itag=${cand.itag}',
-          );
-          return proxyUrl;
-        }
+        return reg.url;
       }
+
+      if (reg.url != null && !midOk) {
+        proxy.cancelUrl(reg.url);
+      }
+
+      final forbidden = reg.forbidden || midForbidden;
       if (forbidden) {
         if (!cand.isMuxed) {
           // Adaptive stream rejected by CDN (e.g. PoToken required); skip other adaptive
@@ -1092,29 +1122,6 @@ class YouTubeMusicProvider {
       debugPrint('[MusifyYouTube] $label m3u8 probe error: $e');
       return false;
     }
-  }
-
-  Future<({bool ok, bool forbidden})> _verifyUrlPlayable(
-    Uri url, {
-    required int totalBytes,
-    String? userAgent,
-    int tag = 0,
-  }) async {
-    final headEnd = totalBytes > 0 ? (totalBytes - 1 < 4095 ? totalBytes - 1 : 4095) : 4095;
-    if (totalBytes > 800000) {
-      final midStart = totalBytes > 2400000 ? totalBytes ~/ 2 : 700000;
-      final midEnd =
-          midStart + 4095 < totalBytes - 1 ? midStart + 4095 : totalBytes - 1;
-      final res = await Future.wait([
-        _probeUrlRange(url, 0, headEnd, userAgent: userAgent, tag: tag),
-        _probeUrlRange(url, midStart, midEnd, userAgent: userAgent, tag: tag),
-      ]);
-      return (
-        ok: res[0].ok && res[1].ok,
-        forbidden: res[0].forbidden || res[1].forbidden,
-      );
-    }
-    return _probeUrlRange(url, 0, headEnd, userAgent: userAgent, tag: tag);
   }
 
   Future<({bool ok, bool forbidden})> _probeUrlRange(
@@ -1205,11 +1212,16 @@ class _ProxyStreamEntry {
   int downloadedBytes = 0;
   bool downloadStarted = false;
   bool downloadDone = false;
+  bool hitForbidden = false;
   http.Client? _downloadClient;
   final Completer<bool> _firstBytesCompleter = Completer<bool>();
 
+  // Wait for enough initial bytes (32KB) so container headers + first audio
+  // frames are physically written to disk before libmpv / ExoPlayer opens it.
+  static const int _minInitialBytes = 32768;
+
   Future<bool> waitForInitialBytes() => _firstBytesCompleter.future
-      .timeout(const Duration(seconds: 4), onTimeout: () => downloadedBytes > 0);
+      .timeout(const Duration(seconds: 5), onTimeout: () => downloadedBytes > 0);
 
   void startBackgroundDownload(String token) {
     if (downloadStarted) return;
@@ -1224,14 +1236,15 @@ class _ProxyStreamEntry {
     try {
       final file = File('${Directory.systemTemp.path}/musify_$token.$ext');
       cacheFile = file;
-      final sink = file.openWrite(mode: FileMode.write);
+      // CRITICAL on Windows: use unbuffered RandomAccessFile.writeFrom BEFORE
+      // incrementing downloadedBytes! Buffered IOSink kept bytes in RAM until
+      // EOF, causing libmpv reads from 127.0.0.1 to stall at 0:00 until seek.
+      final writeRaf = await file.open(mode: FileMode.writeOnly);
 
       try {
         final clientParam = streamUrl.queryParameters['c'] ?? '';
         final useRangeHeader = clientParam == 'ANDROID';
         final targetEnd = totalBytes > 0 ? totalBytes - 1 : 10 * 1024 * 1024;
-        // For web/tv/mweb/ios clients, fetch full stream directly without ?range=
-        // so CDN doesn't drop/truncate progressive playback; for Android send 0-end Range.
         final upstreamReq = http.Request('GET', streamUrl);
 
         if (useRangeHeader) {
@@ -1243,27 +1256,31 @@ class _ProxyStreamEntry {
 
         final resp = await client
             .send(upstreamReq)
-            .timeout(const Duration(seconds: 12));
+            .timeout(const Duration(seconds: 10));
         if (resp.statusCode == 200 || resp.statusCode == 206) {
           await for (final chunk in resp.stream) {
-            sink.add(chunk);
+            if (chunk.isEmpty) continue;
+            await writeRaf.writeFrom(chunk);
             downloadedBytes += chunk.length;
-            if (!_firstBytesCompleter.isCompleted && downloadedBytes > 0) {
+            if (!_firstBytesCompleter.isCompleted &&
+                downloadedBytes >= _minInitialBytes) {
               _firstBytesCompleter.complete(true);
             }
           }
-          await sink.flush();
           debugPrint(
             '[MusifyYouTube] Buffered full stream $token: $downloadedBytes / $totalBytes bytes',
           );
         } else {
+          if (resp.statusCode == 403) {
+            hitForbidden = true;
+          }
           debugPrint(
             '[MusifyYouTube] Buffer HTTP ${resp.statusCode} for $token',
           );
           await resp.stream.drain<void>();
         }
       } finally {
-        await sink.close();
+        await writeRaf.close();
       }
     } catch (e) {
       debugPrint('[MusifyYouTube] Buffer stopped for $token: $e');
@@ -1337,7 +1354,7 @@ class _LocalYouTubeProxy {
     return 'http://127.0.0.1:$_port/stream?token=$matchedToken';
   }
 
-  Future<String?> registerDirectUrl({
+  Future<({String? url, bool forbidden})> registerDirectUrl({
     String? videoId,
     required Uri url,
     required int totalBytes,
@@ -1360,9 +1377,10 @@ class _LocalYouTubeProxy {
 
     final ok = await entry.waitForInitialBytes();
     if (!ok) {
+      final forbidden = entry.hitForbidden;
       _entries.remove(token);
       entry.disposeFile();
-      return null;
+      return (url: null, forbidden: forbidden);
     }
 
     while (_entries.length > 6) {
@@ -1370,7 +1388,10 @@ class _LocalYouTubeProxy {
       final oldest = _entries.remove(oldestKey);
       oldest?.disposeFile();
     }
-    return 'http://127.0.0.1:$_port/stream?token=$token';
+    return (
+      url: 'http://127.0.0.1:$_port/stream?token=$token',
+      forbidden: false,
+    );
   }
 
   Future<void> _serveLoop(HttpServer server) async {
@@ -1453,6 +1474,25 @@ class _LocalYouTubeProxy {
         return;
       }
 
+      // Fast upstream pass-through for far seek-ahead / MP4 moov-at-EOF probes:
+      // libmpv on Desktop often seeks to EOF to read container metadata before
+      // starting playback; don't block it waiting for the full sequential download!
+      if (isRangeRequest &&
+          !entry.downloadDone &&
+          start > entry.downloadedBytes + 131072) {
+        final okUpstream = await _streamUpstreamRange(
+          entry: entry,
+          start: start,
+          end: end,
+          res: res,
+          isClosed: () => clientClosed,
+        );
+        if (okUpstream) {
+          await res.close();
+          return;
+        }
+      }
+
       var cursor = start;
       while (!clientClosed && (totalBytes <= 0 || cursor <= end)) {
         final avail = entry.downloadedBytes;
@@ -1492,6 +1532,40 @@ class _LocalYouTubeProxy {
       try {
         await raf?.close();
       } catch (_) {}
+    }
+  }
+
+  Future<bool> _streamUpstreamRange({
+    required _ProxyStreamEntry entry,
+    required int start,
+    required int end,
+    required HttpResponse res,
+    required bool Function() isClosed,
+  }) async {
+    final client = http.Client();
+    try {
+      final req = http.Request('GET', entry.streamUrl);
+      req.headers['Range'] = 'bytes=$start-$end';
+      if (entry.userAgent != null && entry.userAgent!.isNotEmpty) {
+        req.headers['User-Agent'] = entry.userAgent!;
+      }
+      final upstream =
+          await client.send(req).timeout(const Duration(seconds: 6));
+      if (upstream.statusCode != 200 && upstream.statusCode != 206) {
+        await upstream.stream.drain<void>();
+        return false;
+      }
+      await for (final chunk in upstream.stream) {
+        if (isClosed()) break;
+        if (chunk.isNotEmpty) {
+          res.add(chunk);
+        }
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
     }
   }
 

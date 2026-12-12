@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -120,6 +121,14 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
   bool _hasLoadedCurrentTrackInEngine = false;
   DateTime _lastSessionPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastPersistedPositionSec = -1;
+  DateTime? _trackLoadedAt;
+  Duration _maxObservedPosition = Duration.zero;
+  int _prematureCompleteRetries = 0;
+  Timer? _desktopWatchdogTimer;
+  Timer? _cacheDelayTimer;
+
+  static bool get _isDesktopMediaKit =>
+      !kIsWeb && (Platform.isWindows || Platform.isLinux);
 
   @override
   PlayerUiState build() {
@@ -135,6 +144,8 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
       _durSub?.cancel();
       _stateSub?.cancel();
       _sleepTimer?.cancel();
+      _desktopWatchdogTimer?.cancel();
+      _cacheDelayTimer?.cancel();
       _audioPlayer?.dispose();
     });
     return const PlayerUiState();
@@ -324,6 +335,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
 
   @visibleForTesting
   void handlePositionProgress(Duration pos) {
+    if (pos > _maxObservedPosition) {
+      _maxObservedPosition = pos;
+    }
     state = state.copyWith(position: pos);
     final now = DateTime.now();
     if (enablePlatformPlayer &&
@@ -642,6 +656,7 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
   Future<void> _loadAndPlayCurrent({
     StreamCandidate? forcedCandidate,
     Duration initialPosition = Duration.zero,
+    bool bypassCache = false,
   }) async {
     final track = state.currentTrack;
     if (track == null) return;
@@ -649,6 +664,13 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     final epoch = ++_playEpoch;
     _scheduledNextIndex = null;
     _hasLoadedCurrentTrackInEngine = false;
+    _trackLoadedAt = null;
+    _maxObservedPosition = initialPosition;
+    if (!bypassCache) {
+      _prematureCompleteRetries = 0;
+    }
+    _desktopWatchdogTimer?.cancel();
+    _cacheDelayTimer?.cancel();
 
     ResolvedStream? prefetchedHit;
     Future<ResolvedStream?>? inFlightPrefetch;
@@ -696,7 +718,8 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
       // 0ms Offline / Local Cache fast path (Permanent Downloads first, then Auto Cache).
       if (enablePlatformPlayer &&
           _audioPlayer != null &&
-          forcedCandidate == null) {
+          forcedCandidate == null &&
+          !bypassCache) {
         final localHit =
             await AudioCacheService.instance.getPlayableFile(track.id);
         if (epoch != _playEpoch) return;
@@ -730,13 +753,19 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
             );
             if (epoch != _playEpoch) return;
             _loadedEpoch = epoch;
+            _trackLoadedAt = DateTime.now();
             _hasLoadedCurrentTrackInEngine = true;
             _consecutiveErrorSkips = 0;
             state = state.copyWith(
               isResolving: false,
               resolvedStream: localResolved,
             );
-            unawaited(_audioPlayer!.play());
+            if (_isDesktopMediaKit) {
+              await _audioPlayer!.play();
+              _scheduleDesktopPlayWatchdog(epoch);
+            } else {
+              unawaited(_audioPlayer!.play());
+            }
             _syncSystemNotification();
             return;
           } catch (e) {
@@ -747,8 +776,10 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
         }
       }
 
-      final awaitedPrefetch =
-          prefetchedHit ?? (inFlightPrefetch != null ? await inFlightPrefetch : null);
+      final awaitedPrefetch = bypassCache
+          ? null
+          : (prefetchedHit ??
+              (inFlightPrefetch != null ? await inFlightPrefetch : null));
       ResolvedStream resolved;
       if (awaitedPrefetch != null) {
         resolved = awaitedPrefetch;
@@ -757,6 +788,7 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
           resolved = await _resolver.resolveForTrack(
             track,
             forcedCandidate: forcedCandidate,
+            bypassCache: bypassCache,
           );
         } catch (e) {
           if (epoch != _playEpoch) return;
@@ -848,15 +880,21 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
               debugPrint(
                 '[MusifyPlayer] Attempting ${candidate.source.name}: $candUrl',
               );
-              await _audioPlayer!.setAudioSource(
+              final loadFuture = _audioPlayer!.setAudioSource(
                 AudioSource.uri(
                   Uri.parse(candUrl),
                   headers: candidate.headers.isEmpty ? null : candidate.headers,
                 ),
                 initialPosition: initialPosition,
               );
+              if (_isDesktopMediaKit) {
+                await loadFuture.timeout(const Duration(seconds: 15));
+              } else {
+                await loadFuture;
+              }
               if (epoch != _playEpoch) return true;
               _loadedEpoch = epoch;
+              _trackLoadedAt = DateTime.now();
               _hasLoadedCurrentTrackInEngine = true;
               _consecutiveErrorSkips = 0;
               state = state.copyWith(
@@ -866,22 +904,33 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
                   resolvedAt: currentResolved.resolvedAt,
                 ),
               );
-              unawaited(_audioPlayer!.play());
+              if (_isDesktopMediaKit) {
+                await _audioPlayer!.play();
+                _scheduleDesktopPlayWatchdog(epoch);
+              } else {
+                unawaited(_audioPlayer!.play());
+              }
               _syncSystemNotification();
-              // Save played song into Telegram/Spotify-style local audio cache.
-              // YouTube's 127.0.0.1 loopback proxy caches with 0 extra network bytes;
-              // external HTTP URLs cache in background unless Data Saver is active.
+              // Delay background disk caching slightly so the player gets 100%
+              // uncontested bandwidth/proxy throughput during initial startup.
               final isLocalLoopback = candUrl.startsWith('http://127.0.0.1:');
               if (!candUrl.startsWith('file://') &&
                   (isLocalLoopback || !_dataSaverMode)) {
-                unawaited(
-                  AudioCacheService.instance.cacheFromUrl(
-                    track: track,
-                    url: candUrl,
-                    source: candidate.source,
-                    headers: candidate.headers,
-                  ),
-                );
+                final cacheUrl = candUrl;
+                final cacheSource = candidate.source;
+                final cacheHeaders = candidate.headers;
+                _cacheDelayTimer?.cancel();
+                _cacheDelayTimer = Timer(const Duration(seconds: 3), () {
+                  if (epoch != _playEpoch) return;
+                  unawaited(
+                    AudioCacheService.instance.cacheFromUrl(
+                      track: track,
+                      url: cacheUrl,
+                      source: cacheSource,
+                      headers: cacheHeaders,
+                    ),
+                  );
+                });
               }
               return true;
             } catch (e) {
@@ -1016,9 +1065,54 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     }
   }
 
+  /// On Windows/Linux (`just_audio_media_kit` / `libmpv`), an HTTP stream can
+  /// occasionally settle in `ready` at `0:00` until nudged. Automatically nudge
+  /// playback so the user never has to drag the seekbar manually.
+  void _scheduleDesktopPlayWatchdog(int epoch) {
+    if (!enablePlatformPlayer || !_isDesktopMediaKit || _audioPlayer == null) {
+      return;
+    }
+    _desktopWatchdogTimer?.cancel();
+    _desktopWatchdogTimer = Timer(const Duration(milliseconds: 1500), () async {
+      if (epoch != _playEpoch || _audioPlayer == null) return;
+      final player = _audioPlayer!;
+      final pos = player.position;
+      if (_maxObservedPosition <= const Duration(milliseconds: 100) &&
+          pos <= const Duration(milliseconds: 100) &&
+          (player.processingState == ProcessingState.ready ||
+              player.processingState == ProcessingState.buffering)) {
+        debugPrint(
+          '[MusifyPlayer] Desktop libmpv 0:00 stall detected; nudging playback',
+        );
+        try {
+          await player.seek(const Duration(milliseconds: 50));
+          await player.play();
+        } catch (_) {}
+      }
+    });
+  }
+
   Future<void> _handleTrackCompleted(int completedEpoch) async {
     if (state.isResolving || state.currentTrack == null) return;
     if (completedEpoch != _playEpoch || completedEpoch != _loadedEpoch) {
+      return;
+    }
+    // Guard against premature `libmpv` EOF/stream drops at 0:00-2s on full-length
+    // tracks: retry the SAME track with fresh fallback candidates instead of
+    // skipping a 100%-matched track!
+    final loadedAt = _trackLoadedAt;
+    final isPrematureDrop = enablePlatformPlayer &&
+        _isDesktopMediaKit &&
+        loadedAt != null &&
+        DateTime.now().difference(loadedAt) < const Duration(seconds: 10) &&
+        _maxObservedPosition < const Duration(seconds: 3) &&
+        state.duration > const Duration(seconds: 12);
+    if (isPrematureDrop && _prematureCompleteRetries < 1) {
+      _prematureCompleteRetries++;
+      debugPrint(
+        '[MusifyPlayer] Premature Desktop EOF at ${_maxObservedPosition.inMilliseconds}ms for "${state.currentTrack!.title}"; retrying track instead of skipping',
+      );
+      unawaited(_loadAndPlayCurrent(bypassCache: true));
       return;
     }
     if (state.repeatMode == MusifyRepeatMode.one) {

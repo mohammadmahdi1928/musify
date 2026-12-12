@@ -32,53 +32,155 @@ class WebViewEJSSolver extends BaseEJSSolver {
   final Map<String, String> _tasks = {};
   final Map<String, String> _playerCache = {};
   final Map<String, String> _preprocPlayer = {};
-  final Set<String> _prewarmingPlayers = {};
+  final Map<String, Future<void>> _prewarmFutures = {};
+  final Map<String, Future<String>> _playerFetchFutures = {};
   final Map<(String, String, JSChallengeType), String> _sigCache = {};
 
-  /// Pre-downloads and preprocesses [playerUrl] in the background right after app
-  /// startup so even the first YouTube track solves in ~300ms instead of 5-9s.
-  Future<void> prewarmPlayer(String playerUrl) async {
-    if (!isSupportedPlatform ||
-        playerUrl.isEmpty ||
-        _preprocPlayer.containsKey(playerUrl) ||
-        !_prewarmingPlayers.add(playerUrl)) {
-      return;
+  static String _hashUrl(String url) {
+    // Fast deterministic FNV-1a 64-bit-like hex hash for temp cache filenames.
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (final code in url.codeUnits) {
+      h1 = ((h1 ^ code) * 0x01000193) & 0xFFFFFFFF;
+      h2 = ((h2 ^ (code * 31)) * 0x01000193) & 0xFFFFFFFF;
     }
-    try {
-      await _ensureReady();
-      String playerScript;
-      if (_playerCache.containsKey(playerUrl)) {
-        playerScript = _playerCache[playerUrl]!;
-      } else {
-        final dlSw = Stopwatch()..start();
-        final resp = await http
-            .get(Uri.parse(playerUrl))
-            .timeout(const Duration(seconds: 10));
-        if (resp.statusCode != 200 || resp.body.isEmpty) return;
-        debugPrint(
-          '[MusifyYouTube] Pre-warmed player.js (${resp.body.length}B) in ${dlSw.elapsedMilliseconds}ms',
-        );
-        playerScript = _playerCache[playerUrl] = resp.body;
-      }
-      final jsCall = EJSBuilder.buildJSCall(
-        playerScript,
-        const {
-          JSChallengeType.n: ['musify_warmup'],
-        },
-        isPreprocessed: false,
+    return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  static File _diskPreprocFile(String playerUrl) => File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}musify_ejs_preproc_${_hashUrl(playerUrl)}.js',
       );
-      final resultJson = await executeJavaScript(jsCall);
-      final data = jsonDecode(resultJson) as Map<String, dynamic>;
-      if (data['preprocessed_player'] is String &&
-          (data['preprocessed_player'] as String).isNotEmpty) {
-        _preprocPlayer[playerUrl] = data['preprocessed_player'] as String;
-        debugPrint('[MusifyYouTube] Preprocessed player.js ready for fast ~300ms solves');
+
+  static File _diskMetaFile() => File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}musify_yt_player_meta.json',
+      );
+
+  /// Loads persisted `(playerUrl, sts)` from the previous run (< 3 days old)
+  /// so cold-start YouTube playback skips the initial WatchPage/player.js wait.
+  static ({String playerUrl, String sts})? loadDiskCachedPlayerMeta() {
+    if (kIsWeb) return null;
+    try {
+      final f = _diskMetaFile();
+      if (!f.existsSync()) return null;
+      final stat = f.statSync();
+      if (DateTime.now().difference(stat.modified) > const Duration(days: 3)) {
+        return null;
       }
-    } catch (e) {
-      debugPrint('[MusifyYouTube] player.js warm-up skipped: $e');
-    } finally {
-      _prewarmingPlayers.remove(playerUrl);
+      final map = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+      final url = map['playerUrl']?.toString() ?? '';
+      final sts = map['sts']?.toString() ?? '';
+      if (url.isNotEmpty && sts.isNotEmpty) {
+        return (playerUrl: url, sts: sts);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static void saveDiskCachedPlayerMeta(String playerUrl, String sts) {
+    if (kIsWeb || playerUrl.isEmpty || sts.isEmpty) return;
+    try {
+      _diskMetaFile().writeAsString(
+        jsonEncode({'playerUrl': playerUrl, 'sts': sts}),
+        flush: false,
+      );
+    } catch (_) {}
+  }
+
+  String? _tryLoadPreprocessedFromDisk(String playerUrl) {
+    if (kIsWeb) return null;
+    try {
+      final f = _diskPreprocFile(playerUrl);
+      if (!f.existsSync()) return null;
+      final stat = f.statSync();
+      if (DateTime.now().difference(stat.modified) > const Duration(days: 7)) {
+        return null;
+      }
+      final content = f.readAsStringSync();
+      if (content.length > 200) {
+        _preprocPlayer[playerUrl] = content;
+        debugPrint(
+          '[MusifyYouTube] Loaded disk-cached preprocessed player.js (${content.length}B)',
+        );
+        return content;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void _savePreprocessedToDisk(String playerUrl, String preprocessed) {
+    if (kIsWeb || preprocessed.length < 200) return;
+    try {
+      _diskPreprocFile(playerUrl).writeAsString(preprocessed, flush: false);
+    } catch (_) {}
+  }
+
+  Future<String> _fetchPlayerScriptDedup(String playerUrl) {
+    final cached = _playerCache[playerUrl];
+    if (cached != null) return Future<String>.value(cached);
+    final inFlight = _playerFetchFutures[playerUrl];
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      final dlSw = Stopwatch()..start();
+      final resp = await http
+          .get(Uri.parse(playerUrl))
+          .timeout(const Duration(seconds: 9));
+      if (resp.statusCode != 200 || resp.body.isEmpty) {
+        throw Exception('player.js HTTP ${resp.statusCode}');
+      }
+      debugPrint(
+        '[MusifyYouTube] Fetched player.js (${resp.body.length}B) in ${dlSw.elapsedMilliseconds}ms',
+      );
+      _playerCache[playerUrl] = resp.body;
+      return resp.body;
+    }();
+    _playerFetchFutures[playerUrl] = future;
+    future.whenComplete(() => _playerFetchFutures.remove(playerUrl));
+    return future;
+  }
+
+  /// Pre-downloads and preprocesses [playerUrl] in the background right after app
+  /// startup so even the first YouTube track solves in ~200-300ms instead of 5-9s.
+  Future<void> prewarmPlayer(String playerUrl) {
+    if (!isSupportedPlatform || playerUrl.isEmpty) {
+      return Future<void>.value();
     }
+    if (_preprocPlayer.containsKey(playerUrl) ||
+        _tryLoadPreprocessedFromDisk(playerUrl) != null) {
+      return _ensureReady();
+    }
+    final existing = _prewarmFutures[playerUrl];
+    if (existing != null) return existing;
+
+    final future = () async {
+      try {
+        await _ensureReady();
+        final playerScript = await _fetchPlayerScriptDedup(playerUrl);
+        final jsCall = EJSBuilder.buildJSCall(
+          playerScript,
+          const {
+            JSChallengeType.n: ['musify_warmup'],
+          },
+          isPreprocessed: false,
+        );
+        final resultJson = await executeJavaScript(jsCall);
+        final data = jsonDecode(resultJson) as Map<String, dynamic>;
+        if (data['preprocessed_player'] is String &&
+            (data['preprocessed_player'] as String).isNotEmpty) {
+          final pre = data['preprocessed_player'] as String;
+          _preprocPlayer[playerUrl] = pre;
+          _savePreprocessedToDisk(playerUrl, pre);
+          debugPrint(
+            '[MusifyYouTube] Preprocessed player.js ready for fast ~250ms solves',
+          );
+        }
+      } catch (e) {
+        debugPrint('[MusifyYouTube] player.js warm-up skipped: $e');
+      }
+    }();
+    _prewarmFutures[playerUrl] = future;
+    future.whenComplete(() => _prewarmFutures.remove(playerUrl));
+    return future;
   }
 
   @override
@@ -109,25 +211,25 @@ class WebViewEJSSolver extends BaseEJSSolver {
       return cachedResults;
     }
 
+    // If prewarm is already in-flight for this exact playerUrl, wait for it
+    // instead of downloading & AST-parsing the 3MB player.js a second time!
+    final inFlightPrewarm = _prewarmFutures[playerUrl];
+    if (!_preprocPlayer.containsKey(playerUrl) && inFlightPrewarm != null) {
+      await inFlightPrewarm.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () {},
+      );
+    }
+
     late String playerScript;
     var isPreprocessed = false;
-    if (_preprocPlayer.containsKey(playerUrl)) {
-      playerScript = _preprocPlayer[playerUrl]!;
+    final preprocHit = _preprocPlayer[playerUrl] ??
+        _tryLoadPreprocessedFromDisk(playerUrl);
+    if (preprocHit != null) {
+      playerScript = preprocHit;
       isPreprocessed = true;
-    } else if (_playerCache.containsKey(playerUrl)) {
-      playerScript = _playerCache[playerUrl]!;
     } else {
-      final dlSw = Stopwatch()..start();
-      final resp = await http
-          .get(Uri.parse(playerUrl))
-          .timeout(const Duration(seconds: 8));
-      if (resp.statusCode != 200 || resp.body.isEmpty) {
-        throw Exception('player.js HTTP ${resp.statusCode}');
-      }
-      debugPrint(
-        '[MusifyYouTube] Fetched player.js (${resp.body.length}B) in ${dlSw.elapsedMilliseconds}ms',
-      );
-      playerScript = _playerCache[playerUrl] = resp.body;
+      playerScript = await _fetchPlayerScriptDedup(playerUrl);
     }
 
     final jsCall = EJSBuilder.buildJSCall(
@@ -141,8 +243,11 @@ class WebViewEJSSolver extends BaseEJSSolver {
     if (data['type'] != 'result') {
       throw Exception('Unexpected response type: ${data['type']}');
     }
-    if (data['preprocessed_player'] != null) {
-      _preprocPlayer[playerUrl] = data['preprocessed_player'] as String;
+    if (data['preprocessed_player'] is String &&
+        (data['preprocessed_player'] as String).isNotEmpty) {
+      final pre = data['preprocessed_player'] as String;
+      _preprocPlayer[playerUrl] = pre;
+      _savePreprocessedToDisk(playerUrl, pre);
     }
 
     final responses = data['responses'] as List;
