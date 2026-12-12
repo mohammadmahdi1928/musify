@@ -9,8 +9,10 @@ import '../../core/l10n/app_strings.dart';
 import '../../models/stream_source.dart';
 import '../../providers/app_providers.dart';
 import '../../services/storage/audio_cache_service.dart';
+import '../../services/stream/youtube_desktop_auth_service.dart';
 import '../../services/update/app_update_service.dart';
 import '../widgets/artwork_image.dart';
+import '../widgets/desktop_youtube_login_dialog.dart';
 import '../widgets/update_dialog.dart';
 import 'spotify_web_login_screen.dart';
 import 'youtube_web_login_screen.dart';
@@ -514,16 +516,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               children: [
                                 FilledButton.tonalIcon(
                                   onPressed: (!kIsWeb &&
-                                          (Platform.isAndroid || Platform.isIOS))
+                                          (Platform.isAndroid ||
+                                              Platform.isIOS ||
+                                              YouTubeDesktopAuthService
+                                                  .isSupported))
                                       ? () async {
-                                          final cookies = await Navigator.of(
-                                            context,
-                                          ).push<String>(
-                                            MaterialPageRoute<String>(
-                                              builder: (_) =>
-                                                  const YouTubeWebLoginScreen(),
-                                            ),
-                                          );
+                                          final String? cookies;
+                                          if (Platform.isAndroid ||
+                                              Platform.isIOS) {
+                                            cookies = await Navigator.of(
+                                              context,
+                                            ).push<String>(
+                                              MaterialPageRoute<String>(
+                                                builder: (_) =>
+                                                    const YouTubeWebLoginScreen(),
+                                              ),
+                                            );
+                                          } else {
+                                            cookies =
+                                                await showDesktopYouTubeLoginDialog(
+                                              context,
+                                            );
+                                          }
                                           if (cookies != null &&
                                               cookies.isNotEmpty &&
                                               mounted) {
