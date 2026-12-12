@@ -34,7 +34,7 @@ class AppUpdateService {
   static final AppUpdateService instance = AppUpdateService();
 
   /// Keep in sync with `version:` in `pubspec.yaml` before building a Release.
-  static const String currentAppVersion = '1.0.0';
+  static const String currentAppVersion = '1.0.1';
   static const String _repoOwner = 'mohammadmahdi1928';
   static const String _repoName = 'musify';
 
