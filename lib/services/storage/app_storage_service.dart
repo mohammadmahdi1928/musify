@@ -30,6 +30,8 @@ class AppStorageService {
   static const _kSoundCloudClientId = 'soundcloud_client_id';
   static const _kSoundCloudClientIdUpdatedAt = 'soundcloud_client_id_ts';
   static const _kPlaybackSession = 'playback_session_v1';
+  static const _kAudioCacheEnabled = 'audio_cache_enabled';
+  static const _kAudioCacheMaxMb = 'audio_cache_max_mb';
 
   SharedPreferences? _prefs;
 
@@ -383,5 +385,25 @@ class AppStorageService {
   Future<void> clearPlaybackSession() async {
     final prefs = await _getPrefs();
     await prefs.remove(_kPlaybackSession);
+  }
+
+  Future<bool> getAudioCacheEnabled() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_kAudioCacheEnabled) ?? true;
+  }
+
+  Future<void> setAudioCacheEnabled(bool enabled) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_kAudioCacheEnabled, enabled);
+  }
+
+  Future<int> getAudioCacheMaxMb() async {
+    final prefs = await _getPrefs();
+    return prefs.getInt(_kAudioCacheMaxMb) ?? 500;
+  }
+
+  Future<void> setAudioCacheMaxMb(int maxMb) async {
+    final prefs = await _getPrefs();
+    await prefs.setInt(_kAudioCacheMaxMb, maxMb.clamp(100, 4096));
   }
 }

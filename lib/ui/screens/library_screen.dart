@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
+import '../../models/music_models.dart';
 import '../../providers/app_providers.dart';
+import '../../services/storage/audio_cache_service.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/source_inspector_sheet.dart';
 import '../widgets/state_views.dart';
@@ -11,7 +13,7 @@ import '../widgets/track_tile.dart';
 import 'artist_detail_screen.dart';
 import 'playlist_detail_screen.dart';
 
-enum _LibraryFilter { all, created, saved, liked, albums, artists }
+enum _LibraryFilter { all, created, saved, liked, downloads, albums, artists }
 
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({
@@ -113,6 +115,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   const SizedBox(width: 8),
                   _chip(l10n.filterLiked, _LibraryFilter.liked),
                   const SizedBox(width: 8),
+                  _chip(l10n.t('Downloads', 'دانلودها'), _LibraryFilter.downloads),
+                  const SizedBox(width: 8),
                   _chip(l10n.filterAlbums, _LibraryFilter.albums),
                   const SizedBox(width: 8),
                   _chip(l10n.filterArtists, _LibraryFilter.artists),
@@ -121,7 +125,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             ),
             const SizedBox(height: 8),
             Expanded(
-              child: libAsync.when(
+              child: _filter == _LibraryFilter.downloads
+                  ? _buildDownloadsTab(context)
+                  : libAsync.when(
                 loading: () => MusifyLoadingState(
                   message: l10n.loadingLibrary,
                 ),
@@ -150,6 +156,64 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       label: Text(label),
       selected: _filter == target,
       onSelected: (_) => setState(() => _filter = target),
+    );
+  }
+
+  Widget _buildDownloadsTab(BuildContext context) {
+    final l10n = context.l10n;
+    final activePlayback = ref.watch(
+      playerProvider.select(
+        (s) => (s.currentTrack?.id, s.resolvedStream?.activeCandidate.source),
+      ),
+    );
+    return ValueListenableBuilder<int>(
+      valueListenable: AudioCacheService.instance.revision,
+      builder: (context, _, _) {
+        return FutureBuilder<List<MusifyTrack>>(
+          future: AudioCacheService.instance.getDownloadedTracks(),
+          builder: (context, snapshot) {
+            final tracks = snapshot.data ?? const <MusifyTrack>[];
+            if (snapshot.connectionState == ConnectionState.waiting &&
+                tracks.isEmpty) {
+              return MusifyLoadingState(
+                message: l10n.t('Loading downloads...', 'در حال بارگذاری دانلودها...'),
+              );
+            }
+            if (tracks.isEmpty) {
+              return MusifyEmptyState(
+                icon: Icons.download_for_offline_outlined,
+                title: l10n.t('No downloaded songs yet', 'هنوز آهنگی دانلود نکرده‌اید'),
+                description: l10n.t(
+                  'Tap Download on any song to keep it permanently on your phone for offline playback.',
+                  'روی دکمه دانلود هر آهنگ بزنید تا همیشه روی گوشی شما ذخیره بماند و بدون اینترنت پخش شود.',
+                ),
+              );
+            }
+            return ListView.builder(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 112),
+              itemCount: tracks.length,
+              itemBuilder: (context, index) {
+                final track = tracks[index];
+                final isActive = activePlayback.$1 == track.id;
+                return TrackTile(
+                  track: track,
+                  isActive: isActive,
+                  activeSource: isActive ? activePlayback.$2 : null,
+                  onTap: () => ref
+                      .read(playerProvider.notifier)
+                      .playTracks(tracks, startIndex: index),
+                  onAddToQueue: () {
+                    ref.read(playerProvider.notifier).addToQueue(track);
+                  },
+                  onInspectSources: isActive
+                      ? () => showSourceInspectorSheet(context)
+                      : null,
+                );
+              },
+            );
+          },
+        );
+      },
     );
   }
 

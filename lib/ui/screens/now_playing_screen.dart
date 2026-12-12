@@ -8,6 +8,7 @@ import '../../core/utils/duration_formatter.dart';
 import '../../providers/app_providers.dart';
 import '../../services/audio/audio_player_controller.dart';
 import '../../services/share/musify_link_service.dart';
+import '../../services/storage/audio_cache_service.dart';
 import '../widgets/add_to_playlist_sheet.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/lyrics_sheet.dart';
@@ -505,6 +506,107 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                                     horizontal: 12,
                                   ),
                                 ),
+                              ),
+                              ValueListenableBuilder<int>(
+                                valueListenable:
+                                    AudioCacheService.instance.revision,
+                                builder: (context, _, _) {
+                                  final isDl = AudioCacheService.instance
+                                      .isDownloadedSync(track.id);
+                                  final isBusy = AudioCacheService.instance
+                                      .isDownloading(track.id);
+                                  final l10n = context.l10n;
+                                  return OutlinedButton.icon(
+                                    onPressed: isBusy
+                                        ? null
+                                        : () async {
+                                            if (isDl) {
+                                              await AudioCacheService.instance
+                                                  .removeDownload(track.id);
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      l10n.t(
+                                                        'Removed from downloads',
+                                                        'از دانلودها حذف شد',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                );
+                                              }
+                                              return;
+                                            }
+                                            final ok = await AudioCacheService
+                                                .instance
+                                                .downloadTrack(
+                                              track,
+                                              resolver: ref.read(
+                                                streamResolverServiceProvider,
+                                              ),
+                                              activeStreamUrl:
+                                                  activeCand?.streamUrl,
+                                              activeSource: activeCand?.source,
+                                              activeHeaders:
+                                                  activeCand?.headers ??
+                                                      const {},
+                                            );
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    ok
+                                                        ? l10n.t(
+                                                            'Saved for permanent offline playback',
+                                                            'برای پخش دائمی آفلاین دانلود شد',
+                                                          )
+                                                        : l10n.t(
+                                                            'Could not download this track',
+                                                            'دانلود این آهنگ ممکن نشد',
+                                                          ),
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                    icon: isBusy
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : Icon(
+                                            isDl
+                                                ? Icons.download_done_rounded
+                                                : Icons.download_rounded,
+                                            size: 16,
+                                            color: isDl ? scheme.primary : null,
+                                          ),
+                                    label: Text(
+                                      isBusy
+                                          ? l10n.t('Downloading...', 'در حال دانلود...')
+                                          : isDl
+                                              ? l10n.t('Downloaded', 'دانلودشده')
+                                              : l10n.t('Download', 'دانلود'),
+                                      style: isDl
+                                          ? TextStyle(color: scheme.primary)
+                                          : null,
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(44, 36),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      side: isDl
+                                          ? BorderSide(color: scheme.primary)
+                                          : null,
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),

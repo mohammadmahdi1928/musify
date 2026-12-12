@@ -8,6 +8,7 @@ import '../../models/music_models.dart';
 import '../../models/stream_source.dart';
 import '../../providers/app_providers.dart';
 import '../../services/share/musify_link_service.dart';
+import '../../services/storage/audio_cache_service.dart';
 import 'add_to_playlist_sheet.dart';
 import 'artwork_image.dart';
 import 'source_badge.dart';
@@ -97,6 +98,15 @@ class TrackTile extends ConsumerWidget {
                             ),
                           ),
                         ],
+                        if (AudioCacheService.instance
+                            .isDownloadedSync(track.id)) ...[
+                          Icon(
+                            Icons.download_done_rounded,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         Expanded(
                           child: Text(
                             track.artistDisplay,
@@ -174,13 +184,81 @@ class TrackTile extends ConsumerWidget {
                           ),
                         );
                       }
+                    } else if (value == 'download') {
+                      final cache = AudioCacheService.instance;
+                      final l10n = context.l10n;
+                      if (cache.isDownloadedSync(track.id)) {
+                        await cache.removeDownload(track.id);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                l10n.t('Removed from downloads', 'از دانلودها حذف شد'),
+                              ),
+                            ),
+                          );
+                        }
+                      } else {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              duration: const Duration(seconds: 2),
+                              content: Text(
+                                l10n.t(
+                                  'Downloading "${track.title}"...',
+                                  'در حال دانلود «${track.title}»...',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        final ok = await cache.downloadTrack(
+                          track,
+                          resolver: ref.read(streamResolverServiceProvider),
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? l10n.t(
+                                        'Downloaded "${track.title}"',
+                                        '«${track.title}» دانلود شد',
+                                      )
+                                    : l10n.t(
+                                        'Could not download "${track.title}"',
+                                        'دانلود «${track.title}» ممکن نشد',
+                                      ),
+                              ),
+                            ),
+                          );
+                        }
+                      }
                     } else if (value == 'sources') {
                       onInspectSources?.call();
                     }
                   },
                   itemBuilder: (ctx) {
                     final l10n = ctx.l10n;
+                    final isDl =
+                        AudioCacheService.instance.isDownloadedSync(track.id);
                     return [
+                    PopupMenuItem(
+                      value: 'download',
+                      child: ListTile(
+                        leading: Icon(
+                          isDl
+                              ? Icons.delete_outline_rounded
+                              : Icons.download_rounded,
+                        ),
+                        title: Text(
+                          isDl
+                              ? l10n.t('Remove download', 'حذف از دانلودها')
+                              : l10n.t('Download offline', 'دانلود دائمی'),
+                        ),
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
                     PopupMenuItem(
                       value: 'queue',
                       child: ListTile(

@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../models/stream_source.dart';
 import '../../providers/app_providers.dart';
+import '../../services/storage/audio_cache_service.dart';
 import '../widgets/artwork_image.dart';
 import 'spotify_web_login_screen.dart';
 import 'youtube_web_login_screen.dart';
@@ -24,6 +25,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _spDcCtrl = TextEditingController();
   bool _preferConnect = false;
   bool _dataSaverMode = false;
+  bool _audioCacheEnabled = true;
+  int _audioCacheMaxMb = 500;
+  AudioStorageStats? _cacheStats;
   bool _shareTasteWithSpotify = true;
   bool _hasYouTubeAuth = false;
   bool _syncingTaste = false;
@@ -68,6 +72,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final ytCookies = await storage.getYouTubeCookies();
     final preferConnect = await storage.getPreferSpotifyConnect();
     final dataSaverMode = await storage.getDataSaverMode();
+    final audioCacheEnabled = await storage.getAudioCacheEnabled();
+    final audioCacheMaxMb = await storage.getAudioCacheMaxMb();
+    final cacheStats = await AudioCacheService.instance.getStats();
     final shareTaste = await tasteService.getShareTasteWithSpotify();
     final minScore = await storage.getMinMatchScore();
     final order = await storage.getFallbackOrder();
@@ -79,10 +86,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _hasYouTubeAuth = ytCookies != null && ytCookies.isNotEmpty;
       _preferConnect = preferConnect;
       _dataSaverMode = dataSaverMode;
+      _audioCacheEnabled = audioCacheEnabled;
+      _audioCacheMaxMb = audioCacheMaxMb;
+      _cacheStats = cacheStats;
       _shareTasteWithSpotify = shareTaste;
       _minScore = minScore;
       _fallbackOrder = order;
     });
+  }
+
+  Future<void> _refreshCacheStats() async {
+    final stats = await AudioCacheService.instance.getStats();
+    if (!mounted) return;
+    setState(() => _cacheStats = stats);
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    final mb = bytes / (1024 * 1024);
+    if (mb >= 1024) {
+      return '${(mb / 1024).toStringAsFixed(2)} GB';
+    }
+    return '${mb.toStringAsFixed(1)} MB';
   }
 
   Future<void> _handleFreeSignIn({bool startWithSignUp = false}) async {
@@ -802,6 +829,139 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               },
                               icon: const Icon(Icons.cleaning_services_outlined),
                               label: Text(l10n.clearStreamCache),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.t('Storage & Audio Cache', 'حافظه و کش آهنگ‌ها'),
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              l10n.t(
+                                'Played songs are cached locally for instant replay and lower mobile data usage. Pinned downloads are stored separately and never cleared here.',
+                                'آهنگ‌هایی که پخش می‌کنید برای پخش فوری و کاهش مصرف اینترنت به‌صورت خودکار کش می‌شوند. آهنگ‌های دانلودشده جداگانه ذخیره می‌شوند و با پاک کردن کش حذف نمی‌شوند.',
+                              ),
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                            const SizedBox(height: 10),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                l10n.t('Cache played songs', 'کش خودکار آهنگ‌های پخش‌شده'),
+                              ),
+                              value: _audioCacheEnabled,
+                              onChanged: (v) async {
+                                setState(() => _audioCacheEnabled = v);
+                                await storage.setAudioCacheEnabled(v);
+                              },
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    l10n.t('Audio cache used', 'فضای اشغال‌شده کش'),
+                                    style: Theme.of(context).textTheme.labelLarge,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    '${_formatBytes(_cacheStats?.cacheBytes ?? 0)} / $_audioCacheMaxMb MB · ${_cacheStats?.cacheCount ?? 0} ${l10n.t("songs", "آهنگ")}',
+                                    textAlign: TextAlign.end,
+                                    style: Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: _cacheStats?.cacheUsageFraction ?? 0.0,
+                                minHeight: 8,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              l10n.t('Maximum cache size', 'حداکثر حجم کش'),
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [250, 500, 1024, 2048].map((mb) {
+                                final label = mb >= 1024
+                                    ? '${mb ~/ 1024} GB'
+                                    : '$mb MB';
+                                return ChoiceChip(
+                                  label: Text(label),
+                                  selected: _audioCacheMaxMb == mb,
+                                  onSelected: (_) async {
+                                    setState(() => _audioCacheMaxMb = mb);
+                                    await AudioCacheService.instance
+                                        .setMaxCacheMb(mb);
+                                    await _refreshCacheStats();
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    l10n.t('Permanent downloads', 'دانلودهای دائمی'),
+                                    style: Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    '${_formatBytes(_cacheStats?.downloadBytes ?? 0)} · ${_cacheStats?.downloadCount ?? 0} ${l10n.t("songs", "آهنگ")}',
+                                    textAlign: TextAlign.end,
+                                    style: Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: (_cacheStats?.cacheBytes ?? 0) == 0
+                                  ? null
+                                  : () async {
+                                      await AudioCacheService.instance
+                                          .clearAutoCache();
+                                      await _refreshCacheStats();
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              l10n.t(
+                                                'Audio cache cleared. Downloaded songs were kept.',
+                                                'کش آهنگ‌ها پاک شد. آهنگ‌های دانلودشده حفظ شدند.',
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                              icon: const Icon(Icons.delete_sweep_outlined),
+                              label: Text(
+                                l10n.t('Clear audio cache', 'پاک کردن کش آهنگ‌ها'),
+                              ),
                             ),
                           ],
                         ),

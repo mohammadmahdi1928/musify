@@ -9,6 +9,7 @@ import '../../models/music_models.dart';
 import '../../models/stream_source.dart';
 import '../../providers/app_providers.dart';
 import '../storage/app_storage_service.dart';
+import '../storage/audio_cache_service.dart';
 import '../stream/stream_resolver_service.dart';
 import 'musify_audio_handler.dart';
 
@@ -125,6 +126,7 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     _resolver = _injectedResolver ?? ref.watch(streamResolverServiceProvider);
     if (enablePlatformPlayer) {
       _initPlayer();
+      unawaited(AudioCacheService.instance.ensureInitialized());
       unawaited(restorePlaybackSession());
     }
     unawaited(_loadDataSaverSetting());
@@ -652,6 +654,60 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     } catch (_) {}
 
     try {
+      // 0ms Offline / Local Cache fast path (Permanent Downloads first, then Auto Cache).
+      if (enablePlatformPlayer &&
+          _audioPlayer != null &&
+          forcedCandidate == null) {
+        final localHit =
+            await AudioCacheService.instance.getPlayableFile(track.id);
+        if (epoch != _playEpoch) return;
+        if (localHit != null) {
+          final localCandidate = StreamCandidate(
+            source: localHit.source,
+            sourceId: track.id,
+            title: track.title,
+            artist: track.artistDisplay,
+            duration: track.duration,
+            matchScore: 1.0,
+            artworkUrl: track.artworkUrl,
+            streamUrl: Uri.file(localHit.file.path).toString(),
+            isOfficialChannel: true,
+            matchNotes: localHit.isDownloaded
+                ? 'Offline download'
+                : 'Cached locally',
+          );
+          final localResolved = ResolvedStream(
+            activeCandidate: localCandidate,
+            allCandidates: [localCandidate],
+            resolvedAt: DateTime.now(),
+          );
+          try {
+            debugPrint(
+              '[MusifyPlayer] Playing "${track.title}" from ${localHit.isDownloaded ? "offline download" : "local cache"}: ${localHit.file.path}',
+            );
+            await _audioPlayer!.setAudioSource(
+              AudioSource.file(localHit.file.path),
+              initialPosition: initialPosition,
+            );
+            if (epoch != _playEpoch) return;
+            _loadedEpoch = epoch;
+            _hasLoadedCurrentTrackInEngine = true;
+            _consecutiveErrorSkips = 0;
+            state = state.copyWith(
+              isResolving: false,
+              resolvedStream: localResolved,
+            );
+            unawaited(_audioPlayer!.play());
+            _syncSystemNotification();
+            return;
+          } catch (e) {
+            debugPrint(
+              '[MusifyPlayer] Local file playback failed, falling back to stream: $e',
+            );
+          }
+        }
+      }
+
       final awaitedPrefetch =
           prefetchedHit ?? (inFlightPrefetch != null ? await inFlightPrefetch : null);
       var resolved = awaitedPrefetch ??
@@ -754,6 +810,21 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
               );
               unawaited(_audioPlayer!.play());
               _syncSystemNotification();
+              // Save played song into Telegram/Spotify-style local audio cache.
+              // YouTube's 127.0.0.1 loopback proxy caches with 0 extra network bytes;
+              // external HTTP URLs cache in background unless Data Saver is active.
+              final isLocalLoopback = candUrl.startsWith('http://127.0.0.1:');
+              if (!candUrl.startsWith('file://') &&
+                  (isLocalLoopback || !_dataSaverMode)) {
+                unawaited(
+                  AudioCacheService.instance.cacheFromUrl(
+                    track: track,
+                    url: candUrl,
+                    source: candidate.source,
+                    headers: candidate.headers,
+                  ),
+                );
+              }
               return true;
             } catch (e) {
               debugPrint(
