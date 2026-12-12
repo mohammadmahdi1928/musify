@@ -9,7 +9,9 @@ import '../../core/l10n/app_strings.dart';
 import '../../models/stream_source.dart';
 import '../../providers/app_providers.dart';
 import '../../services/storage/audio_cache_service.dart';
+import '../../services/update/app_update_service.dart';
 import '../widgets/artwork_image.dart';
+import '../widgets/update_dialog.dart';
 import 'spotify_web_login_screen.dart';
 import 'youtube_web_login_screen.dart';
 
@@ -31,6 +33,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _shareTasteWithSpotify = true;
   bool _hasYouTubeAuth = false;
   bool _syncingTaste = false;
+  bool _checkingUpdate = false;
   double _minScore = 0.55;
   List<AudioSourceType> _fallbackOrder = const [
     AudioSourceType.youtubeMusic,
@@ -1044,6 +1047,60 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               onTap: () => _openExternalLink(
                                 'https://t.me/mohammadmahdi1928',
                               ),
+                            ),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                backgroundColor: scheme.surfaceContainerHigh,
+                                child: Icon(
+                                  Icons.system_update_rounded,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              title: Text(
+                                l10n.t('Check for Updates', 'بررسی به‌روزرسانی'),
+                              ),
+                              subtitle: const Text(
+                                'v${AppUpdateService.currentAppVersion}',
+                                textDirection: TextDirection.ltr,
+                              ),
+                              trailing: _checkingUpdate
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.refresh_rounded, size: 18),
+                              onTap: _checkingUpdate
+                                  ? null
+                                  : () async {
+                                      setState(() => _checkingUpdate = true);
+                                      final info = await AppUpdateService
+                                          .instance
+                                          .checkForUpdate(forceCheck: true);
+                                      if (!mounted) return;
+                                      setState(() => _checkingUpdate = false);
+                                      if (info != null && context.mounted) {
+                                        await showUpdateAvailableDialog(
+                                          context,
+                                          info,
+                                        );
+                                      } else if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              l10n.t(
+                                                'You are on the latest version (v${AppUpdateService.currentAppVersion}).',
+                                                'شما آخرین نسخه را دارید (v${AppUpdateService.currentAppVersion}).',
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
                             ),
                           ],
                         ),

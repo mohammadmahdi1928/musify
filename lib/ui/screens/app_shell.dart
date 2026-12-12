@@ -9,7 +9,9 @@ import '../../models/music_models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/network/ip_region_service.dart';
 import '../../services/share/musify_link_service.dart';
+import '../../services/update/app_update_service.dart';
 import '../widgets/mini_player_bar.dart';
+import '../widgets/update_dialog.dart';
 import 'artist_detail_screen.dart';
 import 'home_screen.dart';
 import 'library_screen.dart';
@@ -30,6 +32,7 @@ class _AppShellState extends ConsumerState<AppShell>
   int _selectedIndex = 0;
   final Set<int> _visitedTabs = {0};
   StreamSubscription<ParsedMusifyLink>? _linkSub;
+  Timer? _updateCheckTimer;
   NetworkRegionStatus _networkStatus = NetworkRegionStatus.onlineForeign;
   bool _bannerDismissed = false;
   bool _checkingIp = false;
@@ -43,10 +46,22 @@ class _AppShellState extends ConsumerState<AppShell>
     WidgetsBinding.instance.addObserver(this);
     _initDeepLinks();
     unawaited(_checkIpRegion());
+    _updateCheckTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(_checkForAppUpdate());
+    });
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    if (!mounted || IpRegionService.instance.isOffline) return;
+    final info = await AppUpdateService.instance.checkForUpdate();
+    if (info != null && mounted) {
+      await showUpdateAvailableDialog(context, info);
+    }
   }
 
   @override
   void dispose() {
+    _updateCheckTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _linkSub?.cancel();
     super.dispose();
