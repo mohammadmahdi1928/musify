@@ -217,7 +217,11 @@ class SpotifyWebSessionService {
       );
     }
 
-    const debugPort = 43822;
+    // Pick a fresh ephemeral local port so stale browser processes never collide.
+    final probeSocket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final debugPort = probeSocket.port;
+    await probeSocket.close();
+
     final tempProfileDir = await Directory.systemTemp.createTemp('musify_sp_auth_');
     Process? process;
 
@@ -227,11 +231,19 @@ class SpotifyWebSessionService {
         [
           '--remote-debugging-port=$debugPort',
           '--user-data-dir=${tempProfileDir.path}',
-          '--app=https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F',
           '--no-first-run',
           '--no-default-browser-check',
+          '--disable-sync',
+          '--disable-extensions',
+          '--window-size=540,760',
+          '--new-window',
+          'https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F',
         ],
       );
+      // CRITICAL on Windows: drain stdout/stderr so the OS pipe buffer never
+      // fills up and deadlocks Chromium/Edge into a blank frozen window.
+      unawaited(process.stdout.drain<void>().catchError((_) {}));
+      unawaited(process.stderr.drain<void>().catchError((_) {}));
 
       final deadline = DateTime.now().add(timeout);
       String? capturedSpDc;
@@ -240,7 +252,7 @@ class SpotifyWebSessionService {
         if (await _hasProcessExited(process)) {
           break;
         }
-        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
         capturedSpDc = await _tryReadSpDcFromCdp(debugPort);
         if (capturedSpDc != null && capturedSpDc.isNotEmpty) {
           break;
@@ -278,11 +290,11 @@ class SpotifyWebSessionService {
   String? _findChromiumBinary() {
     if (Platform.isWindows) {
       final candidates = [
-        r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-        r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
         r'C:\Program Files\Google\Chrome\Application\chrome.exe',
         r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
         '${Platform.environment['LOCALAPPDATA'] ?? ''}\\Google\\Chrome\\Application\\chrome.exe',
+        r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+        r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
       ];
       for (final path in candidates) {
         if (path.isNotEmpty && File(path).existsSync()) {
