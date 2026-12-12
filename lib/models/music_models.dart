@@ -158,6 +158,86 @@ class MusifyTrack {
       directCandidate: candidate,
     );
   }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'title': title,
+      'artists': artists,
+      'durationMs': duration.inMilliseconds,
+      'albumName': albumName,
+      'albumId': albumId,
+      'artworkUrl': artworkUrl,
+      'previewUrl': previewUrl,
+      'spotifyUri': spotifyUri,
+      'isrc': isrc,
+      'explicit': explicit,
+      'originSource': originSource.storageKey,
+      if (directCandidate != null)
+        'directCandidate': {
+          'source': directCandidate!.source.storageKey,
+          'sourceId': directCandidate!.sourceId,
+          'title': directCandidate!.title,
+          'artist': directCandidate!.artist,
+          'durationMs': directCandidate!.duration.inMilliseconds,
+          'matchScore': directCandidate!.matchScore,
+          'artworkUrl': directCandidate!.artworkUrl,
+          'pageUrl': directCandidate!.pageUrl,
+          'isOfficialChannel': directCandidate!.isOfficialChannel,
+          'matchNotes': directCandidate!.matchNotes,
+        },
+    };
+  }
+
+  factory MusifyTrack.fromJson(Map<String, dynamic> json) {
+    StreamCandidate? direct;
+    final dc = json['directCandidate'];
+    if (dc is Map) {
+      final src = AudioSourceTypeLabel.fromStorageKey(dc['source']?.toString());
+      if (src != null) {
+        direct = StreamCandidate(
+          source: src,
+          sourceId: (dc['sourceId'] ?? '').toString(),
+          title: (dc['title'] ?? '').toString(),
+          artist: (dc['artist'] ?? '').toString(),
+          duration: Duration(
+            milliseconds: (dc['durationMs'] as num?)?.toInt() ?? 0,
+          ),
+          matchScore: (dc['matchScore'] as num?)?.toDouble() ?? 0.0,
+          artworkUrl: dc['artworkUrl']?.toString(),
+          pageUrl: dc['pageUrl']?.toString(),
+          isOfficialChannel: (dc['isOfficialChannel'] as bool?) ?? false,
+          matchNotes: (dc['matchNotes'] ?? '').toString(),
+        );
+      }
+    }
+
+    final origin = AudioSourceTypeLabel.fromStorageKey(
+          json['originSource']?.toString(),
+        ) ??
+        AudioSourceType.spotifyConnect;
+
+    return MusifyTrack(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? 'Untitled Track').toString(),
+      artists: ((json['artists'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toList(),
+      duration: Duration(
+        milliseconds: (json['durationMs'] as num?)?.toInt() ?? 0,
+      ),
+      albumName: json['albumName']?.toString(),
+      albumId: json['albumId']?.toString(),
+      artworkUrl: json['artworkUrl']?.toString(),
+      previewUrl: json['previewUrl']?.toString(),
+      spotifyUri: json['spotifyUri']?.toString(),
+      isrc: json['isrc']?.toString(),
+      explicit: (json['explicit'] as bool?) ?? false,
+      originSource: origin,
+      directCandidate: direct,
+    );
+  }
 }
 
 class MusifyPlaylist {

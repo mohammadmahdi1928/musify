@@ -29,6 +29,7 @@ class AppStorageService {
   static const _kStreamMatchCache = 'stream_match_cache_v2';
   static const _kSoundCloudClientId = 'soundcloud_client_id';
   static const _kSoundCloudClientIdUpdatedAt = 'soundcloud_client_id_ts';
+  static const _kPlaybackSession = 'playback_session_v1';
 
   SharedPreferences? _prefs;
 
@@ -358,5 +359,29 @@ class AppStorageService {
   Future<void> clearStreamMatchCache() async {
     final prefs = await _getPrefs();
     await prefs.remove(_kStreamMatchCache);
+  }
+
+  Future<void> savePlaybackSession(Map<String, dynamic> session) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_kPlaybackSession, jsonEncode(session));
+  }
+
+  Future<Map<String, dynamic>?> getPlaybackSession() async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getString(_kPlaybackSession);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> clearPlaybackSession() async {
+    final prefs = await _getPrefs();
+    await prefs.remove(_kPlaybackSession);
   }
 }

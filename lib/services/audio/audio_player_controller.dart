@@ -116,12 +116,16 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
   bool _dataSaverExplicitlySet = false;
   int? _scheduledNextIndex;
   String? _tasteRecordedTrackKey;
+  bool _hasLoadedCurrentTrackInEngine = false;
+  DateTime _lastSessionPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _lastPersistedPositionSec = -1;
 
   @override
   PlayerUiState build() {
     _resolver = _injectedResolver ?? ref.watch(streamResolverServiceProvider);
     if (enablePlatformPlayer) {
       _initPlayer();
+      unawaited(restorePlaybackSession());
     }
     unawaited(_loadDataSaverSetting());
     ref.onDispose(() {
@@ -132,6 +136,94 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
       _audioPlayer?.dispose();
     });
     return const PlayerUiState();
+  }
+
+  Future<void> restorePlaybackSession() async {
+    try {
+      final saved = await AppStorageService.instance.getPlaybackSession();
+      if (saved == null || state.queue.isNotEmpty) return;
+      final rawQueue = saved['queue'];
+      if (rawQueue is! List || rawQueue.isEmpty) return;
+
+      final restoredQueue = <MusifyTrack>[];
+      for (final item in rawQueue) {
+        if (item is Map) {
+          final track = MusifyTrack.fromJson(Map<String, dynamic>.from(item));
+          if (track.id.isNotEmpty && track.title.isNotEmpty) {
+            restoredQueue.add(track);
+          }
+        }
+      }
+      if (restoredQueue.isEmpty) return;
+
+      final rawIdx = (saved['currentIndex'] as num?)?.toInt() ?? 0;
+      final clampedIdx = rawIdx.clamp(0, restoredQueue.length - 1);
+      final track = restoredQueue[clampedIdx];
+      final savedDurMs = (saved['durationMs'] as num?)?.toInt() ?? 0;
+      final duration = savedDurMs > 0
+          ? Duration(milliseconds: savedDurMs)
+          : track.duration;
+      final savedPosMs = (saved['positionMs'] as num?)?.toInt() ?? 0;
+      final clampedPosMs = duration.inMilliseconds > 0
+          ? savedPosMs.clamp(0, duration.inMilliseconds)
+          : savedPosMs.clamp(0, 1 << 30);
+      final shuffle = (saved['shuffleEnabled'] as bool?) ?? false;
+      final repeatName = saved['repeatMode']?.toString();
+      final repeatMode = MusifyRepeatMode.values.firstWhere(
+        (m) => m.name == repeatName,
+        orElse: () => MusifyRepeatMode.off,
+      );
+
+      _hasLoadedCurrentTrackInEngine = false;
+      state = state.copyWith(
+        queue: restoredQueue,
+        currentIndex: clampedIdx,
+        position: Duration(milliseconds: clampedPosMs),
+        duration: duration,
+        shuffleEnabled: shuffle,
+        repeatMode: repeatMode,
+        isPlaying: false,
+        isBuffering: false,
+        isResolving: false,
+        clearError: true,
+      );
+      _syncSystemNotification();
+      debugPrint(
+        '[MusifyPlayer] Restored playback session: "${track.title}" at ${clampedPosMs ~/ 1000}s (queue=${restoredQueue.length}, idx=$clampedIdx)',
+      );
+    } catch (e) {
+      debugPrint('[MusifyPlayer] Failed to restore playback session: $e');
+    }
+  }
+
+  Future<void> persistPlaybackSession() async {
+    if (state.queue.isEmpty || state.currentIndex < 0) return;
+    try {
+      // Keep up to 150 tracks centered around currentIndex so even huge
+      // playlists persist fast in SharedPreferences without losing upcoming songs.
+      const maxSavedTracks = 150;
+      var start = 0;
+      var end = state.queue.length;
+      if (state.queue.length > maxSavedTracks) {
+        start = (state.currentIndex - 25).clamp(0, state.queue.length - maxSavedTracks);
+        end = (start + maxSavedTracks).clamp(0, state.queue.length);
+      }
+      final sliced = state.queue.sublist(start, end);
+      final adjustedIndex = (state.currentIndex - start).clamp(0, sliced.length - 1);
+
+      _lastSessionPersistAt = DateTime.now();
+      _lastPersistedPositionSec = state.position.inSeconds;
+
+      await AppStorageService.instance.savePlaybackSession({
+        'queue': sliced.map((t) => t.toJson()).toList(),
+        'currentIndex': adjustedIndex,
+        'positionMs': state.position.inMilliseconds,
+        'durationMs': state.duration.inMilliseconds,
+        'shuffleEnabled': state.shuffleEnabled,
+        'repeatMode': state.repeatMode.name,
+        'savedAtMs': DateTime.now().millisecondsSinceEpoch,
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadDataSaverSetting() async {
@@ -231,6 +323,14 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
   @visibleForTesting
   void handlePositionProgress(Duration pos) {
     state = state.copyWith(position: pos);
+    final now = DateTime.now();
+    if (enablePlatformPlayer &&
+        state.currentTrack != null &&
+        !state.isResolving &&
+        (pos.inSeconds - _lastPersistedPositionSec).abs() >= 3 &&
+        now.difference(_lastSessionPersistAt) >= const Duration(seconds: 3)) {
+      unawaited(persistPlaybackSession());
+    }
     final track = state.currentTrack;
     if (track != null &&
         state.isPlaying &&
@@ -430,6 +530,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
       currentIndex: clampedIndex,
       clearError: true,
     );
+    if (enablePlatformPlayer) {
+      unawaited(persistPlaybackSession());
+    }
     await _loadAndPlayCurrent();
   }
 
@@ -443,6 +546,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
       unawaited(playTracks(updated, startIndex: 0));
     } else {
       state = state.copyWith(queue: updated);
+      if (enablePlatformPlayer) {
+        unawaited(persistPlaybackSession());
+      }
     }
   }
 
@@ -459,6 +565,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     final newIndex =
         index < state.currentIndex ? state.currentIndex - 1 : state.currentIndex;
     state = state.copyWith(queue: updated, currentIndex: newIndex);
+    if (enablePlatformPlayer) {
+      unawaited(persistPlaybackSession());
+    }
   }
 
   Future<void> switchCandidate(StreamCandidate candidate) async {
@@ -489,12 +598,16 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     );
   }
 
-  Future<void> _loadAndPlayCurrent({StreamCandidate? forcedCandidate}) async {
+  Future<void> _loadAndPlayCurrent({
+    StreamCandidate? forcedCandidate,
+    Duration initialPosition = Duration.zero,
+  }) async {
     final track = state.currentTrack;
     if (track == null) return;
 
     final epoch = ++_playEpoch;
     _scheduledNextIndex = null;
+    _hasLoadedCurrentTrackInEngine = false;
 
     ResolvedStream? prefetchedHit;
     Future<ResolvedStream?>? inFlightPrefetch;
@@ -524,7 +637,7 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
       isResolving: prefetchedHit == null,
       isBuffering: false,
       clearResolvedStream: prefetchedHit == null,
-      position: Duration.zero,
+      position: initialPosition,
       duration: track.duration,
       clearError: true,
     );
@@ -626,10 +739,11 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
                   Uri.parse(candUrl),
                   headers: candidate.headers.isEmpty ? null : candidate.headers,
                 ),
-                initialPosition: Duration.zero,
+                initialPosition: initialPosition,
               );
               if (epoch != _playEpoch) return true;
               _loadedEpoch = epoch;
+              _hasLoadedCurrentTrackInEngine = true;
               _consecutiveErrorSkips = 0;
               state = state.copyWith(
                 resolvedStream: ResolvedStream(
@@ -675,6 +789,7 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
         }
       } else {
         _loadedEpoch = epoch;
+        _hasLoadedCurrentTrackInEngine = true;
         _consecutiveErrorSkips = 0;
         state = state.copyWith(isPlaying: true);
       }
@@ -707,8 +822,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     if (state.currentTrack == null) return;
     if (state.isResolving) return;
 
-    if (state.errorMessage != null) {
-      await _loadAndPlayCurrent();
+    if (state.errorMessage != null ||
+        (_audioPlayer != null && !_hasLoadedCurrentTrackInEngine)) {
+      await _loadAndPlayCurrent(initialPosition: state.position);
       return;
     }
 
@@ -719,6 +835,7 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
 
     if (state.isPlaying) {
       await _audioPlayer!.pause();
+      unawaited(persistPlaybackSession());
     } else {
       await _audioPlayer!.play();
     }
@@ -730,8 +847,13 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
         ? Duration.zero
         : (maxDur > Duration.zero && position > maxDur ? maxDur : position);
     state = state.copyWith(position: clamped);
-    await _audioPlayer?.seek(clamped);
+    if (_hasLoadedCurrentTrackInEngine) {
+      await _audioPlayer?.seek(clamped);
+    }
     _syncSystemNotification();
+    if (enablePlatformPlayer) {
+      unawaited(persistPlaybackSession());
+    }
   }
 
   Future<void> skipNext() async {
@@ -741,6 +863,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     if (nextIdx != null) {
       _scheduledNextIndex = null;
       state = state.copyWith(currentIndex: nextIdx);
+      if (enablePlatformPlayer) {
+        unawaited(persistPlaybackSession());
+      }
       await _loadAndPlayCurrent();
     }
   }
@@ -786,6 +911,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
   void toggleShuffle() {
     _clearPrefetch();
     state = state.copyWith(shuffleEnabled: !state.shuffleEnabled);
+    if (enablePlatformPlayer) {
+      unawaited(persistPlaybackSession());
+    }
   }
 
   void cycleRepeatMode() {
@@ -795,6 +923,9 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
       MusifyRepeatMode.one => MusifyRepeatMode.off,
     };
     state = state.copyWith(repeatMode: next);
+    if (enablePlatformPlayer) {
+      unawaited(persistPlaybackSession());
+    }
   }
 
   void setSleepTimer(Duration? duration) {
