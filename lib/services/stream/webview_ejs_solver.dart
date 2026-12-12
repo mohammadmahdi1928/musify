@@ -35,6 +35,7 @@ class WebViewEJSSolver extends BaseEJSSolver {
   final Map<String, Future<void>> _prewarmFutures = {};
   final Map<String, Future<String>> _playerFetchFutures = {};
   final Map<(String, String, JSChallengeType), String> _sigCache = {};
+  Future<void> _desktopWriteChain = Future<void>.value();
 
   static String _hashUrl(String url) {
     // Fast deterministic FNV-1a 64-bit-like hex hash for temp cache filenames.
@@ -124,7 +125,7 @@ class WebViewEJSSolver extends BaseEJSSolver {
       final dlSw = Stopwatch()..start();
       final resp = await http
           .get(Uri.parse(playerUrl))
-          .timeout(const Duration(seconds: 9));
+          .timeout(const Duration(seconds: 15));
       if (resp.statusCode != 200 || resp.body.isEmpty) {
         throw Exception('player.js HTTP ${resp.statusCode}');
       }
@@ -378,9 +379,12 @@ globalThis.jsc = jsc;
     return null;
   }
 
+  @visibleForTesting
+  static bool allowDesktopInTests = false;
+
   static bool get _isDesktopJsPlatform =>
       !kIsWeb &&
-      !Platform.environment.containsKey('FLUTTER_TEST') &&
+      (allowDesktopInTests || !Platform.environment.containsKey('FLUTTER_TEST')) &&
       (Platform.isWindows || Platform.isLinux || Platform.isMacOS) &&
       _findDesktopNodePath() != null;
 
@@ -458,6 +462,8 @@ rl.on('line', (line) => {
 
     final proc = await Process.start(nodeBin, [file.path]);
     _desktopProcess = proc;
+    // Drain stderr so Node warnings can never fill the 4KB Windows pipe buffer.
+    unawaited(proc.stderr.drain<void>().catchError((_) {}));
 
     proc.stdout
         .transform(utf8.decoder)
@@ -702,8 +708,17 @@ self.onmessage = async function(ev) {
           final payload = jsonArg != null
               ? '{"id":${jsonEncode(reqId)},"arg":$jsonArg}\n'
               : '${jsonEncode({'id': reqId, 'rawCode': jsCode})}\n';
-          proc.stdin.write(payload);
-          await proc.stdin.flush();
+          // Serialize writes/flushes to Node stdin so concurrent EJS calls
+          // never throw "Bad state: StreamSink is bound to a stream".
+          final writeFuture = _desktopWriteChain.then((_) async {
+            if (_desktopProcess != proc) {
+              throw StateError('Desktop EJS worker process restarted.');
+            }
+            proc.stdin.write(payload);
+            await proc.stdin.flush();
+          });
+          _desktopWriteChain = writeFuture.catchError((_) {});
+          await writeFuture;
         } else {
           final ctrl = _controller;
           if (ctrl == null) {

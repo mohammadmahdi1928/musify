@@ -51,6 +51,7 @@ class YouTubeMusicProvider {
           pageSts != null &&
           pageSts.isNotEmpty) {
         _cachedPlayer = (playerUrl: pagePlayer, sts: pageSts);
+        _cachedWatchPage = watchPage;
         WebViewEJSSolver.saveDiskCachedPlayerMeta(pagePlayer, pageSts);
         await WebViewEJSSolver.instance.prewarmPlayer(pagePlayer);
       }
@@ -109,6 +110,7 @@ class YouTubeMusicProvider {
   String? _userYouTubeCookies;
   bool _cookiesLoaded = false;
   ({String playerUrl, String sts})? _cachedPlayer;
+  WatchPage? _cachedWatchPage;
   final Map<String, DateTime> _failedVideos = {};
   final Set<String> _ejsFailedPlayers = {};
 
@@ -216,7 +218,7 @@ class YouTubeMusicProvider {
               'params': 'EgWKAoIBAWoKEAkQBRAKEAMQBA==',
             }),
           )
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 6));
 
       if (resp.statusCode != 200) {
         debugPrint('[MusifyYouTube] InnerTube music search HTTP ${resp.statusCode}');
@@ -270,7 +272,7 @@ class YouTubeMusicProvider {
               'query': '$query official audio',
             }),
           )
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 6));
 
       if (resp.statusCode != 200) {
         debugPrint('[MusifyYouTube] InnerTube web search HTTP ${resp.statusCode}');
@@ -547,7 +549,9 @@ class YouTubeMusicProvider {
         userAgent:
             'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version,gzip(gfe)',
         label: 'tv-direct',
-        audioOnlyFirst: true,
+        // Try adaptive audio first if it has a URL, and fall through cleanly to
+        // muxed itag=18 when YouTube SABR hides adaptive URLs (which is now the default).
+        audioOnlyFirst: false,
       ),
       (
         client: YoutubeApiClient.mweb,
@@ -607,28 +611,36 @@ class YouTubeMusicProvider {
     }();
 
     final wave2Task = () async {
-      WatchPage? watchPage;
-      try {
-        watchPage = await WatchPage.get(_ytHttpClient, videoId)
-            .timeout(const Duration(seconds: 6));
-      } catch (e) {
-        debugPrint('[MusifyYouTube] WatchPage fetch failed for $videoId: $e');
-        return null;
+      // Fast path: reuse warm-up WatchPage (visitorData + cookies) + cached
+      // (playerUrl, sts) to skip the 2-3s per-song WatchPage HTML download!
+      // Only fetch a fresh WatchPage on first cold track or if fast path misses.
+      WatchPage? watchPage = _cachedWatchPage;
+      final cached = _cachedPlayer;
+      var fetchedFreshWatchPage = false;
+
+      if (watchPage == null && cached == null) {
+        try {
+          watchPage = await WatchPage.get(_ytHttpClient, videoId)
+              .timeout(const Duration(seconds: 8));
+          _cachedWatchPage = watchPage;
+          fetchedFreshWatchPage = true;
+        } catch (e) {
+          debugPrint('[MusifyYouTube] WatchPage fetch failed for $videoId: $e');
+          return null;
+        }
       }
       if (isCancelled()) return null;
 
-      // Reuse already-preprocessed playerUrl + STS with FRESH WatchPage cookies/visitorData
-      // so EJS runs in ~200-300ms instead of re-downloading/parsing 3MB player.js every song.
-      final cached = _cachedPlayer;
-      final effectivePlayerUrl = cached?.playerUrl ?? watchPage.sourceUrl;
-      final effectiveSts = cached?.sts;
+      final effectivePlayerUrl = cached?.playerUrl ?? watchPage?.sourceUrl;
+      final effectiveSts = cached?.sts ?? watchPage?.ytCfg['STS']?.toString();
 
       // Race Wave 2 clients independently instead of blocking on Future.wait;
-      // give TV audio-only a 900ms head-start before launching MWEB/Safari.
+      // give TV a 1200ms head-start before launching MWEB/Safari so we don't
+      // duplicate 4MB downloads when TV succeeds first (which is ~95% of songs).
       final wave2Races = <Future<String?>>[];
       for (var i = 0; i < wave2Clients.length; i++) {
         final entry = wave2Clients[i];
-        final delayMs = i == 0 ? 0 : 900;
+        final delayMs = i == 0 ? 0 : 1200;
         wave2Races.add(() async {
           if (delayMs > 0) {
             await Future<void>.delayed(Duration(milliseconds: delayMs));
@@ -660,8 +672,8 @@ class YouTubeMusicProvider {
               isCancelled: isCancelled,
               audioOnly: entry.audioOnlyFirst,
             );
-            if (resolved != null && cached == null) {
-              final pageSts = watchPage!.ytCfg['STS']?.toString();
+            if (resolved != null && cached == null && watchPage != null) {
+              final pageSts = watchPage.ytCfg['STS']?.toString();
               final pagePlayer = watchPage.sourceUrl;
               if (pagePlayer != null &&
                   pagePlayer.isNotEmpty &&
@@ -684,20 +696,34 @@ class YouTubeMusicProvider {
       final fastHit = await _firstResolved(wave2Races);
       if (fastHit != null) return fastHit;
 
-      // If cached STS/player failed, retry TV (audio-only) then MWEB with native STS.
-      final nativeSts = watchPage.ytCfg['STS']?.toString();
-      final nativePlayer = watchPage.sourceUrl;
+      // If cached STS/WatchPage failed, fetch a fresh per-video WatchPage and
+      // retry TV then MWEB with native STS & fresh cookies.
+      if (!isCancelled() && !fetchedFreshWatchPage) {
+        try {
+          watchPage = await WatchPage.get(_ytHttpClient, videoId)
+              .timeout(const Duration(seconds: 8));
+          _cachedWatchPage = watchPage;
+        } catch (e) {
+          debugPrint('[MusifyYouTube] Fresh WatchPage retry failed for $videoId: $e');
+          return null;
+        }
+      }
+      final nativeSts = watchPage?.ytCfg['STS']?.toString();
+      final nativePlayer = watchPage?.sourceUrl;
       if (!isCancelled() &&
-          cached != null &&
+          watchPage != null &&
           nativePlayer != null &&
           nativeSts != null &&
-          (nativePlayer != cached.playerUrl || nativeSts != cached.sts)) {
+          (cached == null ||
+              !fetchedFreshWatchPage ||
+              nativePlayer != cached.playerUrl ||
+              nativeSts != cached.sts)) {
         for (final retryEntry in [
           (
             client: YoutubeApiClient.tv,
             label: 'tv-native',
             ua: 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version,gzip(gfe)',
-            audioOnly: true,
+            audioOnly: false,
           ),
           (
             client: YoutubeApiClient.mweb,
@@ -887,7 +913,7 @@ class YouTubeMusicProvider {
             ...client.headers.map((k, v) => MapEntry(k, v.toString())),
           },
         )
-        .timeout(const Duration(seconds: 4));
+        .timeout(const Duration(seconds: 7));
     return jsonDecode(content) as Map<String, dynamic>;
   }
 
@@ -1102,6 +1128,11 @@ class YouTubeMusicProvider {
         userAgent: userAgent,
       );
 
+      if (reg.url != null && isCancelled?.call() == true) {
+        proxy.cancelUrl(reg.url);
+        return null;
+      }
+
       var midForbidden = false;
       var midOk = true;
       if (reg.url != null && midCheckFuture != null) {
@@ -1111,6 +1142,10 @@ class YouTubeMusicProvider {
       }
 
       if (reg.url != null && midOk) {
+        if (isCancelled?.call() == true) {
+          proxy.cancelUrl(reg.url);
+          return null;
+        }
         debugPrint(
           '[MusifyYouTube] Verified FULL direct stream $videoId via $label itag=${cand.itag}',
         );
@@ -1250,7 +1285,7 @@ class _ProxyStreamEntry {
 
   final String? videoId;
   final Uri streamUrl;
-  final int totalBytes;
+  int totalBytes;
   final String ext;
   final String mimeType;
   final String? userAgent;
@@ -1268,7 +1303,7 @@ class _ProxyStreamEntry {
   static const int _minInitialBytes = 32768;
 
   Future<bool> waitForInitialBytes() => _firstBytesCompleter.future
-      .timeout(const Duration(seconds: 5), onTimeout: () => downloadedBytes > 0);
+      .timeout(const Duration(seconds: 8), onTimeout: () => downloadedBytes > 0);
 
   void startBackgroundDownload(String token) {
     if (downloadStarted) return;
@@ -1303,8 +1338,15 @@ class _ProxyStreamEntry {
 
         final resp = await client
             .send(upstreamReq)
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 12));
         if (resp.statusCode == 200 || resp.statusCode == 206) {
+          // Capture actual Content-Length from HTTP response when YouTube JSON
+          // omitted contentLength (common for tv/mweb progressive itag=18!), so
+          // libmpv / ExoPlayer get Content-Length + Range/206 + seeking support.
+          final headerLen = resp.contentLength;
+          if (totalBytes <= 0 && headerLen != null && headerLen > 0) {
+            totalBytes = headerLen;
+          }
           await for (final chunk in resp.stream) {
             if (chunk.isEmpty) continue;
             await writeRaf.writeFrom(chunk);
