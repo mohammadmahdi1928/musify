@@ -19,6 +19,14 @@ class AppStrings {
   String get createAndAdd => t('Create & Add', 'ساخت و افزودن');
   String get retry => t('Retry', 'تلاش مجدد');
   String get close => t('Close', 'بستن');
+  String get dismiss => t('Dismiss', 'بستن');
+  String get checkAgain => t('Check again', 'بررسی مجدد');
+
+  // Network & YouTube status banners
+  String get youtubeBotBlockedBanner => t(
+        'YouTube restricted this VPN IP — switch your VPN server or sign in to YouTube in Settings.',
+        'یوتیوب IP فعلی VPN شما را محدود کرده — سرور VPN را عوض کنید یا در تنظیمات وارد اکانت یوتیوب شوید.',
+      );
 
   // Player & Now Playing
   String get nowPlaying => t('Now Playing', 'در حال پخش');

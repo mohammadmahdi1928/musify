@@ -64,6 +64,56 @@ class YouTubeMusicProvider {
     _proxy?.cancelUrl(proxyUrl);
   }
 
+  /// Notifies the UI when YouTube rejects playback on the current VPN/IP
+  /// (e.g. "Sign in to confirm you're not a bot" + HTTP 403 across all clients)
+  /// so the app can show a localized tip to switch VPN servers or sign in.
+  static final ValueNotifier<bool> botCheckBlocked = ValueNotifier<bool>(false);
+  static int _consecutiveBlockedVideos = 0;
+
+  static bool isBotCheckReason(String? status, String? reason) {
+    final r = (reason ?? '').toLowerCase();
+    if (r.contains('not a bot') || r.contains('confirm you')) {
+      return true;
+    }
+    return status == 'LOGIN_REQUIRED' && r.contains('sign in');
+  }
+
+  @visibleForTesting
+  static void recordExtractionOutcome({
+    required bool succeeded,
+    required bool sawBotCheck,
+    required bool sawForbidden,
+  }) {
+    if (succeeded) {
+      _consecutiveBlockedVideos = 0;
+      if (botCheckBlocked.value) {
+        botCheckBlocked.value = false;
+      }
+      return;
+    }
+    if (sawBotCheck && sawForbidden) {
+      _consecutiveBlockedVideos++;
+      if (!botCheckBlocked.value) {
+        botCheckBlocked.value = true;
+      }
+      return;
+    }
+    if (sawBotCheck || sawForbidden) {
+      _consecutiveBlockedVideos++;
+      if (_consecutiveBlockedVideos >= 2 && !botCheckBlocked.value) {
+        botCheckBlocked.value = true;
+      }
+    }
+  }
+
+  @visibleForTesting
+  static void resetBotCheckState() {
+    _consecutiveBlockedVideos = 0;
+    if (botCheckBlocked.value) {
+      botCheckBlocked.value = false;
+    }
+  }
+
   /// Updates optional signed-in YouTube cookies (captured via in-app WebView)
   /// to authenticate InnerTube requests and eliminate VPN `403` / bot checks.
   void setUserCookies(String? cookies) {
@@ -72,6 +122,7 @@ class YouTubeMusicProvider {
         (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
     _cookiesLoaded = true;
     _failedVideos.clear();
+    resetBotCheckState();
   }
 
   Future<String?> _getUserYouTubeCookies() async {
@@ -560,6 +611,9 @@ class YouTubeMusicProvider {
     var winnerFound = false;
     bool isCancelled() => winnerFound;
     Map<String, dynamic>? androidFallbackData;
+    var sawBotCheck = false;
+    var sawForbidden = false;
+    void markForbidden() => sawForbidden = true;
 
     // Race each Wave 1 client independently so a fast androidVr/android response
     // NEVER waits 4 seconds for iOS sw.js_data!
@@ -570,9 +624,13 @@ class YouTubeMusicProvider {
           if (data == null || isCancelled()) return null;
           final playability = data['playabilityStatus'] as Map<String, dynamic>?;
           final status = playability?['status']?.toString() ?? '';
+          final reason = playability?['reason']?.toString();
           if (status != 'OK') {
+            if (isBotCheckReason(status, reason)) {
+              sawBotCheck = true;
+            }
             debugPrint(
-              '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
+              '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${reason ?? status}',
             );
             return null;
           }
@@ -586,6 +644,7 @@ class YouTubeMusicProvider {
             playerUrl: null,
             userAgent: entry.userAgent,
             isCancelled: isCancelled,
+            onForbidden: markForbidden,
             audioOnly: true,
           );
         } catch (e) {
@@ -668,8 +727,12 @@ class YouTubeMusicProvider {
               }
             }
             if (status != 'OK') {
+              final reason = playability?['reason']?.toString();
+              if (isBotCheckReason(status, reason)) {
+                sawBotCheck = true;
+              }
               debugPrint(
-                '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${playability?['reason'] ?? status}',
+                '[MusifyYouTube] ${entry.label} unplayable for $videoId: ${reason ?? status}',
               );
               return null;
             }
@@ -680,6 +743,7 @@ class YouTubeMusicProvider {
               playerUrl: effectivePlayerUrl,
               userAgent: entry.userAgent,
               isCancelled: isCancelled,
+              onForbidden: markForbidden,
               audioOnly: entry.audioOnlyFirst,
             );
             if (resolved != null && cached == null && watchPage != null) {
@@ -780,6 +844,7 @@ class YouTubeMusicProvider {
                 userAgent: retryEntry.ua,
                 cookieHeader: retryEntry.useUserCookies ? userCookies : null,
                 isCancelled: isCancelled,
+                onForbidden: markForbidden,
                 audioOnly: retryEntry.audioOnly,
               );
               if (retryHit != null) {
@@ -809,10 +874,16 @@ class YouTubeMusicProvider {
         playerUrl: null,
         userAgent:
             'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip',
+        onForbidden: markForbidden,
         audioOnly: false,
       );
     }
     winnerFound = true;
+    recordExtractionOutcome(
+      succeeded: winner != null && winner.isNotEmpty,
+      sawBotCheck: sawBotCheck,
+      sawForbidden: sawForbidden,
+    );
     return winner;
   }
 
@@ -955,6 +1026,7 @@ class YouTubeMusicProvider {
     required String? userAgent,
     String? cookieHeader,
     bool Function()? isCancelled,
+    VoidCallback? onForbidden,
     bool audioOnly = false,
   }) async {
     if (isCancelled?.call() == true) return null;
@@ -1190,6 +1262,7 @@ class YouTubeMusicProvider {
 
       final forbidden = reg.forbidden || midForbidden;
       if (forbidden) {
+        onForbidden?.call();
         if (!cand.isMuxed) {
           // Adaptive stream rejected by CDN (e.g. PoToken required); skip other adaptive
           // bitrates but STILL allow progressive muxed itag=18 fallback to run.

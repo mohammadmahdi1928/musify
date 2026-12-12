@@ -9,6 +9,7 @@ import '../../models/music_models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/network/ip_region_service.dart';
 import '../../services/share/musify_link_service.dart';
+import '../../services/stream/youtube_music_provider.dart';
 import '../../services/update/app_update_service.dart';
 import '../widgets/desktop_lyrics_view.dart';
 import '../widgets/desktop_spotify_chrome.dart';
@@ -37,6 +38,8 @@ class _AppShellState extends ConsumerState<AppShell>
   Timer? _updateCheckTimer;
   NetworkRegionStatus _networkStatus = NetworkRegionStatus.onlineForeign;
   bool _bannerDismissed = false;
+  bool _ytBotBlocked = false;
+  bool _ytBotBannerDismissed = false;
   bool _checkingIp = false;
   String? _lastHandledLinkKey;
   DateTime _lastHandledLinkAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -50,6 +53,8 @@ class _AppShellState extends ConsumerState<AppShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _ytBotBlocked = YouTubeMusicProvider.botCheckBlocked.value;
+    YouTubeMusicProvider.botCheckBlocked.addListener(_onYouTubeBotBlockChanged);
     _initDeepLinks();
     unawaited(_checkIpRegion());
     _updateCheckTimer = Timer(const Duration(seconds: 2), () {
@@ -67,11 +72,26 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   void dispose() {
+    YouTubeMusicProvider.botCheckBlocked.removeListener(
+      _onYouTubeBotBlockChanged,
+    );
     _updateCheckTimer?.cancel();
     _desktopTabNotifier.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _linkSub?.cancel();
     super.dispose();
+  }
+
+  void _onYouTubeBotBlockChanged() {
+    if (!mounted) return;
+    final blocked = YouTubeMusicProvider.botCheckBlocked.value;
+    if (blocked == _ytBotBlocked) return;
+    setState(() {
+      _ytBotBlocked = blocked;
+      if (blocked) {
+        _ytBotBannerDismissed = false;
+      }
+    });
   }
 
   @override
@@ -657,6 +677,8 @@ class _AppShellState extends ConsumerState<AppShell>
         final showStatusBanner =
             _networkStatus != NetworkRegionStatus.onlineForeign &&
                 !_bannerDismissed;
+        final showYtBotBanner =
+            !showStatusBanner && _ytBotBlocked && !_ytBotBannerDismissed;
         final vpnBanner = AnimatedSize(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
@@ -668,7 +690,19 @@ class _AppShellState extends ConsumerState<AppShell>
                   onRefresh: () => _checkIpRegion(resetDismissIfChanged: true),
                   onDismiss: () => setState(() => _bannerDismissed = true),
                 )
-              : const SizedBox.shrink(),
+              : showYtBotBanner
+                  ? _YouTubeBlockedBanner(
+                      message: l10n.youtubeBotBlockedBanner,
+                      settingsLabel: l10n.navSettings,
+                      dismissTooltip: l10n.dismiss,
+                      onOpenSettings: () {
+                        setState(() => _ytBotBannerDismissed = true);
+                        _goTo(3);
+                      },
+                      onDismiss: () =>
+                          setState(() => _ytBotBannerDismissed = true),
+                    )
+                  : const SizedBox.shrink(),
         );
 
         return Focus(
@@ -793,6 +827,82 @@ class _NetworkStatusBanner extends StatelessWidget {
               ),
               IconButton(
                 tooltip: isPersianLocale ? 'بستن' : 'Dismiss',
+                visualDensity: VisualDensity.compact,
+                onPressed: onDismiss,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: fgColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _YouTubeBlockedBanner extends StatelessWidget {
+  const _YouTubeBlockedBanner({
+    required this.message,
+    required this.settingsLabel,
+    required this.dismissTooltip,
+    required this.onOpenSettings,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final String settingsLabel;
+  final String dismissTooltip;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bgColor = scheme.tertiaryContainer;
+    final fgColor = scheme.onTertiaryContainer;
+
+    return Material(
+      color: bgColor,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.shield_outlined,
+                size: 20,
+                color: fgColor,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  message,
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: fgColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: fgColor,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: onOpenSettings,
+                child: Text(
+                  settingsLabel,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                tooltip: dismissTooltip,
                 visualDensity: VisualDensity.compact,
                 onPressed: onDismiss,
                 icon: Icon(
