@@ -6,7 +6,6 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 // ignore: implementation_imports
 import 'package:youtube_explode_dart/src/reverse_engineering/challenges/js_challenge.dart';
@@ -729,26 +728,45 @@ class YouTubeMusicProvider {
               !fetchedFreshWatchPage ||
               nativePlayer != cached.playerUrl ||
               nativeSts != cached.sts)) {
-        for (final retryEntry in [
+        final userCookies = await _getUserYouTubeCookies();
+        final retryEntries = <({
+          YoutubeApiClient client,
+          String label,
+          String ua,
+          bool audioOnly,
+          bool useUserCookies,
+        })>[
           (
             client: YoutubeApiClient.tv,
             label: 'tv-native',
             ua: 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version,gzip(gfe)',
             audioOnly: false,
+            useUserCookies: false,
           ),
           (
             client: YoutubeApiClient.mweb,
             label: 'mweb-native',
             ua: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
             audioOnly: false,
+            useUserCookies: false,
           ),
-        ]) {
+          if (userCookies != null && userCookies.isNotEmpty)
+            (
+              client: YoutubeApiClient.mweb,
+              label: 'mweb-auth',
+              ua: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+              audioOnly: false,
+              useUserCookies: true,
+            ),
+        ];
+        for (final retryEntry in retryEntries) {
           if (isCancelled()) return null;
           try {
             final freshData = await _fetchPlayerJson(
               videoId,
               retryEntry.client,
               watchPage: watchPage,
+              useUserCookies: retryEntry.useUserCookies,
             );
             if (isCancelled()) return null;
             final playability =
@@ -760,6 +778,7 @@ class YouTubeMusicProvider {
                 data: freshData,
                 playerUrl: nativePlayer,
                 userAgent: retryEntry.ua,
+                cookieHeader: retryEntry.useUserCookies ? userCookies : null,
                 isCancelled: isCancelled,
                 audioOnly: retryEntry.audioOnly,
               );
@@ -934,6 +953,7 @@ class YouTubeMusicProvider {
     required Map<String, dynamic> data,
     required String? playerUrl,
     required String? userAgent,
+    String? cookieHeader,
     bool Function()? isCancelled,
     bool audioOnly = false,
   }) async {
@@ -1137,6 +1157,7 @@ class YouTubeMusicProvider {
         ext: cand.isMp4 ? 'm4a' : 'webm',
         mimeType: cand.isMp4 ? 'audio/mp4' : 'audio/webm',
         userAgent: userAgent,
+        cookieHeader: cookieHeader,
       );
 
       if (reg.url != null && isCancelled?.call() == true) {
@@ -1292,6 +1313,7 @@ class _ProxyStreamEntry {
     required this.ext,
     required this.mimeType,
     required this.userAgent,
+    this.cookieHeader,
   });
 
   final String? videoId;
@@ -1300,6 +1322,7 @@ class _ProxyStreamEntry {
   final String ext;
   final String mimeType;
   final String? userAgent;
+  final String? cookieHeader;
   File? cacheFile;
   int downloadedBytes = 0;
   bool downloadStarted = false;
@@ -1322,32 +1345,8 @@ class _ProxyStreamEntry {
     unawaited(_downloadAll(token));
   }
 
-  static http.Client _createIpMatchedClient(Uri url) {
-    final boundIp = url.queryParameters['ip'];
-    if (boundIp == null || boundIp.isEmpty) {
-      return http.Client();
-    }
-    final targetType = boundIp.contains(':')
-        ? InternetAddressType.IPv6
-        : InternetAddressType.IPv4;
-    final io = HttpClient();
-    io.connectionFactory = (Uri uri, String? proxyHost, int? proxyPort) async {
-      if (proxyHost != null && proxyHost.isNotEmpty) {
-        return Socket.startConnect(proxyHost, proxyPort ?? 80);
-      }
-      try {
-        final addrs = await InternetAddress.lookup(uri.host, type: targetType);
-        if (addrs.isNotEmpty) {
-          return await Socket.startConnect(addrs.first, uri.port);
-        }
-      } catch (_) {}
-      return Socket.startConnect(uri.host, uri.port);
-    };
-    return IOClient(io);
-  }
-
   Future<void> _downloadAll(String token) async {
-    final client = _createIpMatchedClient(streamUrl);
+    final client = http.Client();
     _downloadClient = client;
 
     try {
@@ -1369,6 +1368,15 @@ class _ProxyStreamEntry {
         }
         if (userAgent != null && userAgent!.isNotEmpty) {
           upstreamReq.headers['User-Agent'] = userAgent!;
+        }
+        if (clientParam == 'MWEB' ||
+            clientParam == 'WEB' ||
+            clientParam == 'TVHTML5') {
+          upstreamReq.headers['Origin'] = 'https://www.youtube.com';
+          upstreamReq.headers['Referer'] = 'https://www.youtube.com/';
+        }
+        if (cookieHeader != null && cookieHeader!.isNotEmpty) {
+          upstreamReq.headers['Cookie'] = cookieHeader!;
         }
 
         final resp = await client
@@ -1496,6 +1504,7 @@ class _LocalYouTubeProxy {
     required String ext,
     required String mimeType,
     String? userAgent,
+    String? cookieHeader,
   }) async {
     await _ensureStarted();
     final token = 'yt_${++_counter}_${DateTime.now().millisecondsSinceEpoch}';
@@ -1506,6 +1515,7 @@ class _LocalYouTubeProxy {
       ext: ext,
       mimeType: mimeType,
       userAgent: userAgent,
+      cookieHeader: cookieHeader,
     );
     _entries[token] = entry;
     entry.startBackgroundDownload(token);
@@ -1677,12 +1687,20 @@ class _LocalYouTubeProxy {
     required HttpResponse res,
     required bool Function() isClosed,
   }) async {
-    final client = _ProxyStreamEntry._createIpMatchedClient(entry.streamUrl);
+    final client = http.Client();
     try {
       final req = http.Request('GET', entry.streamUrl);
       req.headers['Range'] = 'bytes=$start-$end';
       if (entry.userAgent != null && entry.userAgent!.isNotEmpty) {
         req.headers['User-Agent'] = entry.userAgent!;
+      }
+      final cParam = entry.streamUrl.queryParameters['c'] ?? '';
+      if (cParam == 'MWEB' || cParam == 'WEB' || cParam == 'TVHTML5') {
+        req.headers['Origin'] = 'https://www.youtube.com';
+        req.headers['Referer'] = 'https://www.youtube.com/';
+      }
+      if (entry.cookieHeader != null && entry.cookieHeader!.isNotEmpty) {
+        req.headers['Cookie'] = entry.cookieHeader!;
       }
       final upstream =
           await client.send(req).timeout(const Duration(seconds: 6));
