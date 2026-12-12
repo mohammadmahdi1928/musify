@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 // ignore: implementation_imports
 import 'package:youtube_explode_dart/src/reverse_engineering/challenges/js_challenge.dart';
@@ -121,64 +122,50 @@ class YouTubeMusicProvider {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
 
-    // Race YT Music InnerTube and YT Web InnerTube in parallel (3s cap) instead
-    // of cascading 5s + 5s + 4s sequentially! Prefer ytMusicHits if it returns
-    // within 250ms of webHits; otherwise return the first non-empty result.
+    // Race YT Music InnerTube and YT Web InnerTube in parallel (6s cap).
+    // Merge deduplicated ytMusic + ytWeb results (giving ytWeb a short 350ms
+    // window after ytMusic arrives) so if an official YT Music Art Track gets
+    // 403 on a VPN, a regular YouTube Web upload of the same song is ready as #2!
     final completer = Completer<List<StreamCandidate>>();
     var remaining = 2;
-    List<StreamCandidate>? pendingWeb;
+    List<StreamCandidate> ytMusicHits = const [];
+    List<StreamCandidate> ytWebHits = const [];
     Timer? graceTimer;
 
-    void finish(List<StreamCandidate> hits, String tag) {
+    void emitMerged() {
       graceTimer?.cancel();
-      if (!completer.isCompleted) {
+      if (completer.isCompleted) return;
+      final seen = <String>{};
+      final merged = <StreamCandidate>[];
+      for (final c in [...ytMusicHits, ...ytWebHits]) {
+        if (seen.add(c.sourceId)) {
+          merged.add(c);
+        }
+      }
+      if (merged.isNotEmpty) {
         debugPrint(
-          '[MusifyYouTube] Search "$trimmed": $tag=${hits.length} top=${hits.first.sourceId}',
+          '[MusifyYouTube] Search "$trimmed": ytMusic=${ytMusicHits.length} ytWeb=${ytWebHits.length} top=${merged.first.sourceId}',
         );
-        completer.complete(hits);
+      }
+      completer.complete(merged);
+    }
+
+    void onSourceDone() {
+      remaining--;
+      if (remaining == 0) {
+        emitMerged();
+      } else if (ytMusicHits.isNotEmpty || ytWebHits.isNotEmpty) {
+        graceTimer ??= Timer(const Duration(milliseconds: 350), emitMerged);
       }
     }
 
     _searchInnerTubeSongs(trimmed, limit: limit).then((hits) {
-      if (hits.isNotEmpty) {
-        finish(hits, 'ytMusic');
-      }
-    }).catchError((_) {}).whenComplete(() {
-      remaining--;
-      if (remaining == 0 && !completer.isCompleted) {
-        graceTimer?.cancel();
-        if (pendingWeb != null && pendingWeb!.isNotEmpty) {
-          finish(pendingWeb!, 'ytWeb');
-        } else {
-          completer.complete(const []);
-        }
-      }
-    });
+      ytMusicHits = hits;
+    }).catchError((_) {}).whenComplete(onSourceDone);
 
     _searchYouTubeWebInnerTube(trimmed, limit: limit).then((hits) {
-      if (hits.isNotEmpty && !completer.isCompleted) {
-        pendingWeb = hits;
-        if (remaining <= 1) {
-          finish(hits, 'ytWeb');
-        } else {
-          graceTimer ??= Timer(const Duration(milliseconds: 250), () {
-            if (pendingWeb != null && pendingWeb!.isNotEmpty) {
-              finish(pendingWeb!, 'ytWeb');
-            }
-          });
-        }
-      }
-    }).catchError((_) {}).whenComplete(() {
-      remaining--;
-      if (remaining == 0 && !completer.isCompleted) {
-        graceTimer?.cancel();
-        if (pendingWeb != null && pendingWeb!.isNotEmpty) {
-          finish(pendingWeb!, 'ytWeb');
-        } else {
-          completer.complete(const []);
-        }
-      }
-    });
+      ytWebHits = hits;
+    }).catchError((_) {}).whenComplete(onSourceDone);
 
     final fastHits = await completer.future;
     if (fastHits.isNotEmpty) return fastHits;
@@ -1335,8 +1322,32 @@ class _ProxyStreamEntry {
     unawaited(_downloadAll(token));
   }
 
+  static http.Client _createIpMatchedClient(Uri url) {
+    final boundIp = url.queryParameters['ip'];
+    if (boundIp == null || boundIp.isEmpty) {
+      return http.Client();
+    }
+    final targetType = boundIp.contains(':')
+        ? InternetAddressType.IPv6
+        : InternetAddressType.IPv4;
+    final io = HttpClient();
+    io.connectionFactory = (Uri uri, String? proxyHost, int? proxyPort) async {
+      if (proxyHost != null && proxyHost.isNotEmpty) {
+        return Socket.startConnect(proxyHost, proxyPort ?? 80);
+      }
+      try {
+        final addrs = await InternetAddress.lookup(uri.host, type: targetType);
+        if (addrs.isNotEmpty) {
+          return await Socket.startConnect(addrs.first, uri.port);
+        }
+      } catch (_) {}
+      return Socket.startConnect(uri.host, uri.port);
+    };
+    return IOClient(io);
+  }
+
   Future<void> _downloadAll(String token) async {
-    final client = http.Client();
+    final client = _createIpMatchedClient(streamUrl);
     _downloadClient = client;
 
     try {
@@ -1387,8 +1398,14 @@ class _ProxyStreamEntry {
           if (resp.statusCode == 403) {
             hitForbidden = true;
           }
+          final cParam = streamUrl.queryParameters['c'] ?? '';
+          final itagParam = streamUrl.queryParameters['itag'] ?? '';
+          final ipParam = streamUrl.queryParameters['ip'] ?? '';
+          final hasSig = streamUrl.queryParameters.containsKey('sig') ||
+              streamUrl.queryParameters.containsKey('lsig');
+          final hasN = streamUrl.queryParameters.containsKey('n');
           debugPrint(
-            '[MusifyYouTube] Buffer HTTP ${resp.statusCode} for $token',
+            '[MusifyYouTube] Buffer HTTP ${resp.statusCode} for $token (c=$cParam itag=$itagParam ip=$ipParam sig=$hasSig n=$hasN)',
           );
           await resp.stream.drain<void>();
         }
@@ -1660,7 +1677,7 @@ class _LocalYouTubeProxy {
     required HttpResponse res,
     required bool Function() isClosed,
   }) async {
-    final client = http.Client();
+    final client = _ProxyStreamEntry._createIpMatchedClient(entry.streamUrl);
     try {
       final req = http.Request('GET', entry.streamUrl);
       req.headers['Range'] = 'bytes=$start-$end';
