@@ -66,15 +66,97 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (!authState.isSignedIn) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.yourLibrary)),
-        body: MusifyEmptyState(
-          icon: Icons.library_music_outlined,
-          title: l10n.signInLibraryTitle,
-          description: l10n.t(
-            'Connect your Spotify account to load every playlist you created or saved, Liked Songs, albums, and followed artists.',
-            'حساب اسپاتیفای خود را متصل کنید تا فهرست‌های پخش، آهنگ‌هایی که پسندیده‌اید، آلبوم‌ها و هنرمندان شما بارگذاری شوند.',
-          ),
-          actionLabel: l10n.goToConnect,
-          onAction: widget.onConnectSpotify,
+        body: ValueListenableBuilder<int>(
+          valueListenable: AudioCacheService.instance.revision,
+          builder: (context, _, _) {
+            return FutureBuilder<List<MusifyTrack>>(
+              future: AudioCacheService.instance.getDownloadedTracks(),
+              builder: (context, snapshot) {
+                final downloads = snapshot.data ?? const <MusifyTrack>[];
+                if (downloads.isEmpty) {
+                  return MusifyEmptyState(
+                    icon: Icons.library_music_outlined,
+                    title: l10n.signInLibraryTitle,
+                    description: l10n.t(
+                      'Connect your Spotify account to load every playlist you created or saved, Liked Songs, albums, and followed artists.',
+                      'حساب اسپاتیفای خود را متصل کنید تا فهرست‌های پخش، آهنگ‌هایی که پسندیده‌اید، آلبوم‌ها و هنرمندان شما بارگذاری شوند.',
+                    ),
+                    actionLabel: l10n.goToConnect,
+                    onAction: widget.onConnectSpotify,
+                  );
+                }
+                final activePlayback = ref.watch(
+                  playerProvider.select(
+                    (s) => (
+                      s.currentTrack?.id,
+                      s.resolvedStream?.activeCandidate.source,
+                    ),
+                  ),
+                );
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.library_music_outlined),
+                          title: Text(
+                            l10n.t('Connect Spotify', 'اتصال به اسپاتیفای'),
+                          ),
+                          subtitle: Text(
+                            l10n.t(
+                              'Sign in to sync playlists & Liked Songs',
+                              'برای همگام‌سازی پلی‌لیست‌ها و لایک‌ها وارد شوید',
+                            ),
+                          ),
+                          trailing: FilledButton.tonal(
+                            onPressed: widget.onConnectSpotify,
+                            child: Text(l10n.goToConnect),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          '${l10n.t("Downloads", "دانلودها")} (${downloads.length})',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 112),
+                        itemCount: downloads.length,
+                        itemBuilder: (context, index) {
+                          final track = downloads[index];
+                          final isActive = activePlayback.$1 == track.id;
+                          return TrackTile(
+                            track: track,
+                            isActive: isActive,
+                            activeSource: isActive ? activePlayback.$2 : null,
+                            onTap: () => ref
+                                .read(playerProvider.notifier)
+                                .playTracks(downloads, startIndex: index),
+                            onAddToQueue: () {
+                              ref
+                                  .read(playerProvider.notifier)
+                                  .addToQueue(track);
+                            },
+                            onInspectSources: isActive
+                                ? () => showSourceInspectorSheet(context)
+                                : null,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
         ),
       );
     }
