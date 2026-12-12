@@ -30,8 +30,8 @@ class _AppShellState extends ConsumerState<AppShell>
   int _selectedIndex = 0;
   final Set<int> _visitedTabs = {0};
   StreamSubscription<ParsedMusifyLink>? _linkSub;
-  bool _isIranIp = false;
-  bool _vpnBannerDismissed = false;
+  NetworkRegionStatus _networkStatus = NetworkRegionStatus.onlineForeign;
+  bool _bannerDismissed = false;
   bool _checkingIp = false;
 
   @override
@@ -63,15 +63,23 @@ class _AppShellState extends ConsumerState<AppShell>
   Future<void> _checkIpRegion({bool resetDismissIfChanged = false}) async {
     if (_checkingIp) return;
     if (mounted) setState(() => _checkingIp = true);
-    final isIran = await IpRegionService.instance.isIranIp();
+    final prevStatus = _networkStatus;
+    final nextStatus = await IpRegionService.instance.checkStatus();
     if (!mounted) return;
     setState(() {
       _checkingIp = false;
-      _isIranIp = isIran;
-      if (!isIran || resetDismissIfChanged) {
-        _vpnBannerDismissed = false;
+      _networkStatus = nextStatus;
+      if (nextStatus != prevStatus ||
+          nextStatus == NetworkRegionStatus.onlineForeign ||
+          resetDismissIfChanged) {
+        _bannerDismissed = false;
       }
     });
+    if (prevStatus == NetworkRegionStatus.offline &&
+        nextStatus != NetworkRegionStatus.offline) {
+      ref.invalidate(libraryDataProvider);
+      ref.invalidate(homeFeedProvider);
+    }
   }
 
   Future<void> _initDeepLinks() async {
@@ -335,16 +343,19 @@ class _AppShellState extends ConsumerState<AppShell>
           );
         }
 
-        final showVpnBanner = _isIranIp && !_vpnBannerDismissed;
+        final showStatusBanner =
+            _networkStatus != NetworkRegionStatus.onlineForeign &&
+                !_bannerDismissed;
         final vpnBanner = AnimatedSize(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
-          child: showVpnBanner
-              ? _IranVpnBanner(
+          child: showStatusBanner
+              ? _NetworkStatusBanner(
+                  status: _networkStatus,
                   checking: _checkingIp,
                   isPersianLocale: l10n.isPersian,
                   onRefresh: () => _checkIpRegion(resetDismissIfChanged: true),
-                  onDismiss: () => setState(() => _vpnBannerDismissed = true),
+                  onDismiss: () => setState(() => _bannerDismissed = true),
                 )
               : const SizedBox.shrink(),
         );
@@ -388,14 +399,16 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 }
 
-class _IranVpnBanner extends StatelessWidget {
-  const _IranVpnBanner({
+class _NetworkStatusBanner extends StatelessWidget {
+  const _NetworkStatusBanner({
+    required this.status,
     required this.checking,
     required this.isPersianLocale,
     required this.onRefresh,
     required this.onDismiss,
   });
 
+  final NetworkRegionStatus status;
   final bool checking;
   final bool isPersianLocale;
   final VoidCallback onRefresh;
@@ -404,11 +417,19 @@ class _IranVpnBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    const persianMsg = 'لطفاً وی‌پی‌ان (VPN) خود را روشن کنید';
-    const englishMsg = 'Please turn on your VPN';
+    final isOffline = status == NetworkRegionStatus.offline;
+    final persianMsg = isOffline
+        ? 'شما آفلاین هستید — اتصال اینترنت خود را بررسی کنید'
+        : 'لطفاً وی‌پی‌ان (VPN) خود را روشن کنید';
+    final englishMsg = isOffline
+        ? 'You are offline — Check your internet connection'
+        : 'Please turn on your VPN';
+    final bgColor =
+        isOffline ? scheme.surfaceContainerHighest : scheme.errorContainer;
+    final fgColor = isOffline ? scheme.onSurface : scheme.onErrorContainer;
 
     return Material(
-      color: scheme.errorContainer,
+      color: bgColor,
       child: SafeArea(
         bottom: false,
         child: Padding(
@@ -416,9 +437,9 @@ class _IranVpnBanner extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                Icons.vpn_lock_rounded,
+                isOffline ? Icons.wifi_off_rounded : Icons.vpn_lock_rounded,
                 size: 20,
-                color: scheme.onErrorContainer,
+                color: fgColor,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -429,14 +450,14 @@ class _IranVpnBanner extends StatelessWidget {
                     Text(
                       isPersianLocale ? persianMsg : englishMsg,
                       style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                            color: scheme.onErrorContainer,
+                            color: fgColor,
                             fontWeight: FontWeight.w700,
                           ),
                     ),
                     Text(
                       isPersianLocale ? englishMsg : persianMsg,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.onErrorContainer.withValues(alpha: 0.88),
+                            color: fgColor.withValues(alpha: 0.88),
                           ),
                     ),
                   ],
@@ -452,13 +473,13 @@ class _IranVpnBanner extends StatelessWidget {
                         height: 16,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: scheme.onErrorContainer,
+                          color: fgColor,
                         ),
                       )
                     : Icon(
                         Icons.refresh_rounded,
                         size: 20,
-                        color: scheme.onErrorContainer,
+                        color: fgColor,
                       ),
               ),
               IconButton(
@@ -468,7 +489,7 @@ class _IranVpnBanner extends StatelessWidget {
                 icon: Icon(
                   Icons.close_rounded,
                   size: 18,
-                  color: scheme.onErrorContainer,
+                  color: fgColor,
                 ),
               ),
             ],

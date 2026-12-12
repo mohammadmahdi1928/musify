@@ -47,4 +47,17 @@ void main() {
 
     expect(await service.isIranIp(), isTrue);
   });
+
+  test('IpRegionService reports offline when all probes fail with network errors', () async {
+    final service = IpRegionService(
+      enableDnsFallback: false,
+      httpClient: MockClient((req) async {
+        throw Exception('SocketException: Failed host lookup');
+      }),
+    );
+
+    final status = await service.checkStatus();
+    expect(status, NetworkRegionStatus.offline);
+    expect(service.isOffline, isTrue);
+  });
 }

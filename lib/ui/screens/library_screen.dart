@@ -5,6 +5,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/music_models.dart';
 import '../../providers/app_providers.dart';
+import '../../services/network/ip_region_service.dart';
 import '../../services/storage/audio_cache_service.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/source_inspector_sheet.dart';
@@ -213,11 +214,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 loading: () => MusifyLoadingState(
                   message: l10n.loadingLibrary,
                 ),
-                error: (err, _) => MusifyErrorState(
-                  title: l10n.t('Could not load library', 'خطا در بارگذاری کتابخانه'),
-                  errorMessage: err.toString(),
-                  retryLabel: l10n.retry,
-                  onRetry: () => ref.invalidate(libraryDataProvider),
+                error: (err, _) => Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.wifi_off_rounded),
+                          title: Text(
+                            l10n.t('You are offline', 'شما آفلاین هستید'),
+                          ),
+                          subtitle: Text(
+                            l10n.t(
+                              'Showing your downloaded songs. Check your internet connection to sync Spotify.',
+                              'آهنگ‌های دانلودشده شما نمایش داده می‌شوند. برای همگام‌سازی اسپاتیفای اینترنت را بررسی کنید.',
+                            ),
+                          ),
+                          trailing: IconButton(
+                            tooltip: l10n.retry,
+                            onPressed: () {
+                              IpRegionService.instance.checkStatus();
+                              ref.invalidate(libraryDataProvider);
+                            },
+                            icon: const Icon(Icons.refresh_rounded),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(child: _buildDownloadsTab(context)),
+                  ],
                 ),
                 data: (data) {
                   if (data == null) {

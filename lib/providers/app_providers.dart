@@ -9,6 +9,7 @@ import '../models/music_models.dart';
 import '../models/stream_source.dart';
 import '../services/audio/audio_player_controller.dart';
 import '../services/lyrics/lyrics_service.dart';
+import '../services/network/ip_region_service.dart';
 import '../services/spotify/spotify_api_service.dart';
 import '../services/spotify/spotify_auth_service.dart';
 import '../services/spotify/spotify_home_aggregator.dart';
@@ -544,6 +545,21 @@ class SearchController extends Notifier<SearchResultsState> {
     final filter = state.filter;
 
     try {
+      final netStatus = await IpRegionService.instance.checkStatus();
+      if (netStatus == NetworkRegionStatus.offline) {
+        state = state.copyWith(
+          isSearching: false,
+          spotifyTracks: const [],
+          spotifyArtists: const [],
+          spotifyAlbums: const [],
+          spotifyPlaylists: const [],
+          fallbackCandidates: const [],
+          recentSearches: recents,
+          error: 'OFFLINE',
+        );
+        return;
+      }
+
       SpotifySearchResult spResult = const SpotifySearchResult();
       List<StreamCandidate> fallbackHits = const [];
 
@@ -564,6 +580,28 @@ class SearchController extends Notifier<SearchResultsState> {
               .then((r) => fallbackHits = r)
               .catchError((_) => <StreamCandidate>[]),
       ]);
+
+      final hasAny = spResult.tracks.isNotEmpty ||
+          spResult.artists.isNotEmpty ||
+          spResult.albums.isNotEmpty ||
+          spResult.playlists.isNotEmpty ||
+          fallbackHits.isNotEmpty;
+      if (!hasAny) {
+        final afterStatus = await IpRegionService.instance.checkStatus();
+        if (afterStatus == NetworkRegionStatus.offline) {
+          state = state.copyWith(
+            isSearching: false,
+            spotifyTracks: const [],
+            spotifyArtists: const [],
+            spotifyAlbums: const [],
+            spotifyPlaylists: const [],
+            fallbackCandidates: const [],
+            recentSearches: recents,
+            error: 'OFFLINE',
+          );
+          return;
+        }
+      }
 
       state = state.copyWith(
         isSearching: false,

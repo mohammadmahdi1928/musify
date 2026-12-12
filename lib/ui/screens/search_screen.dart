@@ -164,6 +164,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     if (searchState.error != null) {
+      final isOfflineError = searchState.error == 'OFFLINE';
+      if (isOfflineError) {
+        return MusifyEmptyState(
+          icon: Icons.wifi_off_rounded,
+          title: l10n.t('You are offline', 'شما آفلاین هستید'),
+          description: l10n.t(
+            'Please check your internet connection and try again. Your downloaded songs are still playable in Library.',
+            'لطفاً اتصال اینترنت خود را بررسی کرده و دوباره تلاش کنید. آهنگ‌های دانلودشده شما همچنان در کتابخانه قابل پخش هستند.',
+          ),
+          actionLabel: l10n.retry,
+          onAction: () => _runSearch(searchState.query),
+        );
+      }
       return MusifyErrorState(
         title: l10n.t('Search failed', 'خطا در جستجو'),
         errorMessage: searchState.error!,
