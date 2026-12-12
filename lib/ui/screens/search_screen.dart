@@ -77,7 +77,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: TextField(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width >= 760
+                        ? 540
+                        : double.infinity,
+                  ),
+                  child: TextField(
                 controller: _controller,
                 textInputAction: TextInputAction.search,
                 onSubmitted: _runSearch,
@@ -108,6 +116,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ),
                 onChanged: (_) => setState(() {}),
+                  ),
+                ),
               ),
             ),
             SizedBox(
@@ -265,10 +275,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ),
           ),
           ...List.generate(searchState.spotifyTracks.length, (index) {
+            final isWide = MediaQuery.sizeOf(context).width >= 760;
             final track = searchState.spotifyTracks[index];
             final isActive = activeTrackId == track.id;
             return TrackTile(
               track: track,
+              trackNumber: isWide ? index + 1 : null,
+              showAlbumColumn: isWide,
               isActive: isActive,
               activeSource: isActive ? activeSource : null,
               onTap: () => ref

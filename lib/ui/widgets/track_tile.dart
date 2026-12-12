@@ -23,6 +23,8 @@ class TrackTile extends ConsumerWidget {
     this.onAddToQueue,
     this.onInspectSources,
     this.trailingWidget,
+    this.trackNumber,
+    this.showAlbumColumn = false,
   });
 
   final MusifyTrack track;
@@ -32,6 +34,8 @@ class TrackTile extends ConsumerWidget {
   final VoidCallback? onAddToQueue;
   final VoidCallback? onInspectSources;
   final Widget? trailingWidget;
+  final int? trackNumber;
+  final bool showAlbumColumn;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -52,13 +56,36 @@ class TrackTile extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             children: [
+              if (trackNumber != null) ...[
+                SizedBox(
+                  width: 30,
+                  child: isActive
+                      ? Icon(
+                          Icons.graphic_eq_rounded,
+                          size: 18,
+                          color: scheme.primary,
+                        )
+                      : Text(
+                          '$trackNumber',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                ),
+                const SizedBox(width: 8),
+              ],
               ArtworkImage(
                 url: track.artworkUrl,
-                size: 48,
+                size: showAlbumColumn ? 42 : 48,
                 fallbackLabel: track.title,
               ),
               const SizedBox(width: 12),
               Expanded(
+                flex: 5,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -133,6 +160,20 @@ class TrackTile extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (showAlbumColumn) ...[
+                const SizedBox(width: 16),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    track.albumName ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+              ],
               if (durStr.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 Text(

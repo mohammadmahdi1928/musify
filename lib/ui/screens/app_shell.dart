@@ -351,50 +351,94 @@ class _AppShellState extends ConsumerState<AppShell>
 
         Widget body;
         if (isTabletOrDesktop) {
+          final scheme = Theme.of(context).colorScheme;
           body = Column(
             children: [
               Expanded(
-                child: Row(
-                  children: [
-                    NavigationRail(
-                      extended: isExtendedDesktop,
-                      selectedIndex: _selectedIndex,
-                      onDestinationSelected: _goTo,
-                      labelType: isExtendedDesktop
-                          ? NavigationRailLabelType.none
-                          : NavigationRailLabelType.all,
-                      leading: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.graphic_eq_rounded,
-                              color: Theme.of(context).colorScheme.primary,
+                child: ColoredBox(
+                  color: isExtendedDesktop
+                      ? const Color(0xFF0A0C0B)
+                      : scheme.surface,
+                  child: Row(
+                    children: [
+                      Container(
+                        margin: isExtendedDesktop
+                            ? const EdgeInsets.fromLTRB(8, 8, 8, 8)
+                            : EdgeInsets.zero,
+                        clipBehavior: isExtendedDesktop
+                            ? Clip.antiAlias
+                            : Clip.none,
+                        decoration: isExtendedDesktop
+                            ? BoxDecoration(
+                                color: scheme.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(12),
+                              )
+                            : null,
+                        child: NavigationRail(
+                          backgroundColor: isExtendedDesktop
+                              ? scheme.surfaceContainerLow
+                              : null,
+                          extended: isExtendedDesktop,
+                          minExtendedWidth: 210,
+                          selectedIndex: _selectedIndex,
+                          onDestinationSelected: _goTo,
+                          labelType: isExtendedDesktop
+                              ? NavigationRailLabelType.none
+                              : NavigationRailLabelType.all,
+                          leading: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.graphic_eq_rounded,
+                                  color: scheme.primary,
+                                  size: 28,
+                                ),
+                                if (isExtendedDesktop) ...[
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    'Musify',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleLarge
+                                        ?.copyWith(fontWeight: FontWeight.w800),
+                                  ),
+                                ],
+                              ],
                             ),
-                            if (isExtendedDesktop) ...[
-                              const SizedBox(width: 8),
-                              Text(
-                                'Musify',
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                            ],
-                          ],
+                          ),
+                          destinations: destinations
+                              .map(
+                                (d) => NavigationRailDestination(
+                                  icon: Icon(d.$1),
+                                  selectedIcon: Icon(d.$2),
+                                  label: Text(d.$3),
+                                ),
+                              )
+                              .toList(),
                         ),
                       ),
-                      destinations: destinations
-                          .map(
-                            (d) => NavigationRailDestination(
-                              icon: Icon(d.$1),
-                              selectedIcon: Icon(d.$2),
-                              label: Text(d.$3),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(child: content),
-                  ],
+                      if (!isExtendedDesktop) const VerticalDivider(width: 1),
+                      Expanded(
+                        child: Container(
+                          margin: isExtendedDesktop
+                              ? const EdgeInsets.fromLTRB(0, 8, 8, 8)
+                              : EdgeInsets.zero,
+                          clipBehavior: isExtendedDesktop
+                              ? Clip.antiAlias
+                              : Clip.none,
+                          decoration: isExtendedDesktop
+                              ? BoxDecoration(
+                                  color: scheme.surface,
+                                  borderRadius: BorderRadius.circular(12),
+                                )
+                              : null,
+                          child: content,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               animatedMiniPlayer(isWideLayout: true),

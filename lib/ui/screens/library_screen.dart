@@ -377,6 +377,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         );
       }
+      final isWide = MediaQuery.sizeOf(context).width >= 760;
+      if (isWide) {
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 205,
+            childAspectRatio: 0.78,
+            crossAxisSpacing: 16,
+            mainAxisSpacing: 16,
+          ),
+          itemCount: data.savedAlbums.length,
+          itemBuilder: (context, index) {
+            final album = data.savedAlbums[index];
+            return _DesktopLibraryCard(
+              title: album.name,
+              subtitle:
+                  '${album.artistName} · ${l10n.trackCountLabel(album.totalTracks)}',
+              imageUrl: album.imageUrl,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PlaylistDetailScreen(album: album),
+                  ),
+                );
+              },
+            );
+          },
+        );
+      }
       return ListView.builder(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 112),
         itemCount: data.savedAlbums.length,
@@ -411,6 +440,37 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             'Artists you follow on Spotify appear here.',
             'هنرمندانی که در اسپاتیفای دنبال می‌کنید اینجا نمایش داده می‌شوند.',
           ),
+        );
+      }
+      final isWide = MediaQuery.sizeOf(context).width >= 760;
+      if (isWide) {
+        return GridView.builder(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 195,
+            childAspectRatio: 0.80,
+            crossAxisSpacing: 16,
+            mainAxisSpacing: 16,
+          ),
+          itemCount: data.followedArtists.length,
+          itemBuilder: (context, index) {
+            final artist = data.followedArtists[index];
+            return _DesktopLibraryCard(
+              title: artist.name,
+              subtitle: artist.genres.isNotEmpty
+                  ? artist.genres.take(2).join(' · ')
+                  : l10n.t('Artist', 'هنرمند'),
+              imageUrl: artist.imageUrl,
+              circular: true,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ArtistDetailScreen(artist: artist),
+                  ),
+                );
+              },
+            );
+          },
         );
       }
       return ListView.builder(
@@ -456,6 +516,55 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           'Tap the + button in the top bar to create a new playlist on your Spotify account.',
           'دکمه + در نوار بالا را بزنید تا فهرست پخش جدیدی در حساب اسپاتیفای بسازید.',
         ),
+      );
+    }
+
+    final isWide = MediaQuery.sizeOf(context).width >= 760;
+    if (isWide) {
+      final showLikedCard = _filter == _LibraryFilter.all;
+      final totalItems = playlists.length + (showLikedCard ? 1 : 0);
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: 205,
+          childAspectRatio: 0.78,
+          crossAxisSpacing: 16,
+          mainAxisSpacing: 16,
+        ),
+        itemCount: totalItems,
+        itemBuilder: (context, index) {
+          if (showLikedCard && index == 0) {
+            return _DesktopLibraryCard(
+              title: l10n.filterLiked,
+              subtitle: data.likedTracks.isNotEmpty
+                  ? l10n.t(
+                      '${data.likedTracks.length} songs',
+                      '${data.likedTracks.length} آهنگ',
+                    )
+                  : l10n.t('Playlist', 'فهرست پخش'),
+              customIcon: Icons.favorite_rounded,
+              onTap: () => setState(() => _filter = _LibraryFilter.liked),
+            );
+          }
+          final pl = playlists[showLikedCard ? index - 1 : index];
+          final tag = pl.isOwnedByCurrentUser
+              ? l10n.t('Created', 'ساخته‌شده')
+              : l10n.t('Saved', 'ذخیره‌شده');
+          return _DesktopLibraryCard(
+            title: pl.name,
+            subtitle: pl.trackCount > 0
+                ? '$tag · ${pl.ownerName} · ${l10n.trackCountLabel(pl.trackCount)}'
+                : '$tag · ${pl.ownerName}',
+            imageUrl: pl.imageUrl,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PlaylistDetailScreen(playlist: pl),
+                ),
+              );
+            },
+          );
+        },
       );
     }
 
@@ -522,6 +631,103 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           );
         }),
       ],
+    );
+  }
+}
+
+class _DesktopLibraryCard extends StatelessWidget {
+  const _DesktopLibraryCard({
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.imageUrl,
+    this.circular = false,
+    this.customIcon,
+  });
+
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final String? imageUrl;
+  final bool circular;
+  final IconData? customIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Center(
+                  child: LayoutBuilder(
+                    builder: (context, c) {
+                      final artSize =
+                          (c.maxWidth < c.maxHeight ? c.maxWidth : c.maxHeight)
+                              .clamp(80.0, 220.0);
+                      if (customIcon != null) {
+                        return Container(
+                          width: artSize,
+                          height: artSize,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                scheme.primary,
+                                scheme.primaryContainer,
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            customIcon,
+                            size: artSize * 0.38,
+                            color: scheme.onPrimary,
+                          ),
+                        );
+                      }
+                      return ArtworkImage(
+                        url: imageUrl,
+                        size: artSize,
+                        circular: circular,
+                        borderRadius: 10,
+                        fallbackLabel: title,
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

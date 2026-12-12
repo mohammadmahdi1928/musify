@@ -303,16 +303,54 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     ),
                   ),
                 )
-              else
+              else ...[
+                if (MediaQuery.sizeOf(context).width >= 760)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 56, 6),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 30,
+                            child: Text(
+                              '#',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                          const SizedBox(width: 62),
+                          Expanded(
+                            flex: 5,
+                            child: Text(
+                              context.l10n.t('TITLE', 'عنوان'),
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            flex: 3,
+                            child: Text(
+                              context.l10n.t('ALBUM', 'آلبوم'),
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                          const Icon(Icons.schedule_rounded, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(8, 8, 8, 96),
                   sliver: SliverList.builder(
                     itemCount: tracks.length,
                     itemBuilder: (context, index) {
+                      final isWide = MediaQuery.sizeOf(context).width >= 760;
                       final track = tracks[index];
                       final isActive = activeTrackId == track.id;
                       return TrackTile(
                         track: track,
+                        trackNumber: isWide ? index + 1 : null,
+                        showAlbumColumn: isWide,
                         isActive: isActive,
                         activeSource: isActive ? activeSource : null,
                         onTap: () => ref
@@ -333,6 +371,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     },
                   ),
                 ),
+              ],
             ],
           );
   }
