@@ -554,6 +554,45 @@ class AudioPlayerController extends Notifier<PlayerUiState> {
     }
   }
 
+  /// Appends related radio tracks behind [anchorTrackId] when a user opens a
+  /// single shared track, giving Spotify-style continuous playback.
+  void appendRelatedTracksIfActive(
+    String anchorTrackId,
+    List<MusifyTrack> related,
+  ) {
+    if (related.isEmpty) return;
+    if (state.currentTrack?.id != anchorTrackId) return;
+
+    final existingIds = state.queue.map((t) => t.id).toSet();
+    final existingKeys = state.queue
+        .map(
+          (t) =>
+              '${t.title.trim().toLowerCase()}|${t.primaryArtist.trim().toLowerCase()}',
+        )
+        .toSet();
+
+    final toAdd = <MusifyTrack>[];
+    for (final track in related) {
+      if (track.id.isEmpty || existingIds.contains(track.id)) continue;
+      final key =
+          '${track.title.trim().toLowerCase()}|${track.primaryArtist.trim().toLowerCase()}';
+      if (!existingKeys.add(key)) continue;
+      existingIds.add(track.id);
+      toAdd.add(track);
+      if (toAdd.length >= 15) break;
+    }
+
+    if (toAdd.isEmpty) return;
+    final updated = List<MusifyTrack>.from(state.queue)..addAll(toAdd);
+    state = state.copyWith(queue: updated);
+    if (enablePlatformPlayer) {
+      unawaited(persistPlaybackSession());
+    }
+    debugPrint(
+      '[MusifyPlayer] Appended ${toAdd.length} related radio tracks after "$anchorTrackId"',
+    );
+  }
+
   void removeFromQueue(int index) {
     if (index < 0 || index >= state.queue.length) return;
     if (index == state.currentIndex) return;

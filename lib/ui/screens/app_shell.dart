@@ -33,6 +33,9 @@ class _AppShellState extends ConsumerState<AppShell>
   NetworkRegionStatus _networkStatus = NetworkRegionStatus.onlineForeign;
   bool _bannerDismissed = false;
   bool _checkingIp = false;
+  String? _lastHandledLinkKey;
+  DateTime _lastHandledLinkAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _nowPlayingRouteOpen = false;
 
   @override
   void initState() {
@@ -92,8 +95,59 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
+  Future<void> _openNowPlayingOnce() async {
+    if (!mounted || _nowPlayingRouteOpen) return;
+    _nowPlayingRouteOpen = true;
+    try {
+      await Navigator.of(context).push(NowPlayingScreen.route());
+    } finally {
+      _nowPlayingRouteOpen = false;
+    }
+  }
+
+  Future<void> _enqueueRelatedRadioTracks(MusifyTrack seed) async {
+    final query = seed.primaryArtist.trim().isNotEmpty
+        ? seed.primaryArtist.trim()
+        : seed.title.trim();
+    if (query.isEmpty) return;
+
+    final related = <MusifyTrack>[];
+    try {
+      final auth = ref.read(authSessionProvider);
+      if (auth.isSignedIn) {
+        final sp = await ref
+            .read(spotifyApiServiceProvider)
+            .search(query, currentUserId: auth.user?.id);
+        related.addAll(sp.tracks);
+      }
+    } catch (_) {}
+
+    if (related.length < 5) {
+      try {
+        final candidates = await ref
+            .read(streamResolverServiceProvider)
+            .searchMultiSource(query);
+        related.addAll(candidates.map(MusifyTrack.fromCandidate));
+      } catch (_) {}
+    }
+
+    if (!mounted || related.isEmpty) return;
+    ref
+        .read(playerProvider.notifier)
+        .appendRelatedTracksIfActive(seed.id, related);
+  }
+
   Future<void> _handleIncomingLink(ParsedMusifyLink link) async {
     if (!mounted) return;
+    final linkKey = '${link.type.name}:${link.id}';
+    final now = DateTime.now();
+    if (_lastHandledLinkKey == linkKey &&
+        now.difference(_lastHandledLinkAt) < const Duration(seconds: 3)) {
+      return;
+    }
+    _lastHandledLinkKey = linkKey;
+    _lastHandledLinkAt = now;
+
     final l10n = context.l10n;
     switch (link.type) {
       case MusifyLinkType.track:
@@ -111,7 +165,8 @@ class _AppShellState extends ConsumerState<AppShell>
         if (!mounted) return;
         if (track != null) {
           unawaited(ref.read(playerProvider.notifier).playSingleTrack(track));
-          await Navigator.of(context).push(NowPlayingScreen.route());
+          unawaited(_enqueueRelatedRadioTracks(track));
+          await _openNowPlayingOnce();
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -130,7 +185,8 @@ class _AppShellState extends ConsumerState<AppShell>
           duration: Duration.zero,
         );
         unawaited(ref.read(playerProvider.notifier).playSingleTrack(track));
-        await Navigator.of(context).push(NowPlayingScreen.route());
+        unawaited(_enqueueRelatedRadioTracks(track));
+        await _openNowPlayingOnce();
         break;
       case MusifyLinkType.playlist:
         await Navigator.of(context).push(
